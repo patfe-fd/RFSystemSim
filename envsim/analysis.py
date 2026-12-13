@@ -146,15 +146,11 @@ def _record_dataset(result, netlist, meta, name, skip):
     else:
         dirs = {"forward": ["forward"], "reverse": ["reverse"], "both": ["forward", "reverse"]}[blk.p["waves"]]
         waves = [(SHORT[d], lambda z, d=d: result.record(name, d, z)) for d in dirs]
-    end = blk.is_end
     ds = {"id": name, "label": blk.display_name, "kind": "record",
           "info": {"frame": blk.p["frame"], "quantity": blk.p["quantity"], "waves": blk.p["waves"],
-                   "termination": blk.p["termination"] if end else None, "z0": blk.p["z0"],
+                   "z0": blk.p["z0"],
                    "ports": {"in": _peer(result, f"{name}.in"), "out": _peer(result, f"{name}.out")}},
           "plots": _time_and_spectra(result, waves, skip, unit), "metrics": {}}
-    if end:
-        g = blk.gamma
-        ds["info"]["gamma"] = [float(abs(g)), float(np.rad2deg(np.angle(g)))]
     # average levels per nonzero zone: forward/reverse power always, voltage when requested
     rows = [("V_rms", lambda z: result.record_voltage(name, z), "dBV")] if volt else []
     rows += [(f"P_avg {SHORT[d]}", lambda z, d=d: result.record(name, d, z), "dBm") for d in ("forward", "reverse")]

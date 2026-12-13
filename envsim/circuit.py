@@ -51,11 +51,9 @@ class Circuit:
             if f1 != f2:
                 raise ValueError(f"frame mismatch: {p1} ({f1}) <-> {p2} ({f2})")
         for b in self.blocks.values():
-            if b.TYPE == "record" and b.p["termination"] != "z0" and f"{b.name}.out" in used:
-                msgs.append(f"{b.name}: termination '{b.p['termination']}' ignored ('out' is connected, record acts as thru)")
             for port in b.ports:
                 ref = f"{b.name}.{port}"
-                if ref not in used and not (b.TYPE == "record" and port == "out"):   # open record = Z0 sink
+                if ref not in used and not (b.TYPE == "record" and port == "out"):   # open record.out ends into Z0 (quick probing)
                     msgs.append(f"{ref} unconnected (terminated in Z0)")
         return msgs
 
