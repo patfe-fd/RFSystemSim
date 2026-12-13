@@ -59,6 +59,12 @@ const BUILTIN = {
   delay_line: () => ({
     body: ["M-14,-8 L14,-8 M-14,8 L14,8", "M-14,-8 a4,8 0 1 0 0,16 a4,8 0 1 0 0,-16", "M14,-8 a4,8 0 0 1 0,16"],
     ports: {in: [[-30, 0], [-18, 0]], out: [[30, 0], [18, 0]]}}),
+  // record point: thru line through a box with a "rec" dot; arrow shows the forward direction
+  record: p => ({
+    body: [R(-16, -13, 32, 26), "M-16,0 L-9,0 M9,0 L16,0", "M3,9 L9,9 M6,6 L9,9 L6,12"],
+    fill: [C(4.5)],
+    ports: {in: [[-30, 0], [-16, 0]], out: [[30, 0], [16, 0]]},
+    text: {s: "REC", x: 0, y: -21, small: true}}),
   radar_channel: () => ({
     body: ["M-14,12 L-14,-6 M-21,-14 L-14,-6 L-7,-14", "M14,12 L14,-6 M7,-14 L14,-6 L21,-14"],
     fill: ["M0,-25 L4,-21 L0,-17 L-4,-21 Z"], dashed: ["M-9,-14 L-5,-19 M9,-14 L5,-19"],
@@ -106,6 +112,7 @@ function summary(b, T) {
     case "circulator": return `iso ${n1(p.isolation_db)} dB`;
     case "coupler": return `${n1(p.coupling_db)} dB`;
     case "radar_channel": { const n = (p.targets || []).length; return `${n} target${n === 1 ? "" : "s"}`; }
+    case "record": return (p.label ? p.label + " · " : "") + ({forward: "fwd", reverse: "rev", both: "fwd+rev"}[p.waves] || "fwd");
     case "touchstone": return p.path ? String(p.path).split(/[\\/]/).pop() : `${p.n_ports_file || 2}-port`;
     default: return b.type;
   }

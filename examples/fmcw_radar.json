@@ -63,6 +63,15 @@
       }
     },
     {
+      "id": "rec_tx",
+      "type": "record",
+      "params": {
+        "label": "TX (PA out)",
+        "frame": "main",
+        "waves": "both"
+      }
+    },
+    {
       "id": "chan",
       "type": "radar_channel",
       "params": {
@@ -95,6 +104,14 @@
       }
     },
     {
+      "id": "rec_rx",
+      "type": "record",
+      "params": {
+        "label": "RX (LNA out)",
+        "frame": "main"
+      }
+    },
+    {
       "id": "mix",
       "type": "mixer",
       "params": {
@@ -116,6 +133,14 @@
         "gain_db": 20,
         "f2": 60000000.0
       }
+    },
+    {
+      "id": "rec_beat",
+      "type": "record",
+      "params": {
+        "label": "Beat (IF out)",
+        "frame": "bb"
+      }
     }
   ],
   "connections": [
@@ -129,6 +154,10 @@
     ],
     [
       "pa.out",
+      "rec_tx.in"
+    ],
+    [
+      "rec_tx.out",
       "chan.tx"
     ],
     [
@@ -137,6 +166,10 @@
     ],
     [
       "lna.out",
+      "rec_rx.in"
+    ],
+    [
+      "rec_rx.out",
       "mix.rf"
     ],
     [
@@ -146,6 +179,10 @@
     [
       "mix.if",
       "iff.in"
+    ],
+    [
+      "iff.out",
+      "rec_beat.in"
     ]
   ],
   "meta": {

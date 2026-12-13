@@ -23,11 +23,35 @@ python -m envsim.ui                    # web UI on http://127.0.0.1:8765
 | `envsim/blocks/delay.py` | explicit delays with cubic Lagrange + exact carrier rotation: `delay_line`, `radar_channel` (targets, Doppler, coupling) |
 | `envsim/blocks/nonlinear.py` | `amplifier`: mini-HB on real passband F (tanh, Rapp, cubic, poly), P1dB calibration, AM-PM as describing-function rotation, NF |
 | `envsim/blocks/mixer.py` | switching `mixer` between frames (high/low side, homodyne IQ, LO leakage, RF compression) |
+| `envsim/blocks/probe.py` | `record`: ideal matched thru that marks a record point (forward/reverse waves, own result data set) |
 | `envsim/blocks/sources.py` | `source`: CW, two-tone, sweep, 16-QAM; phase noise from an ℒ(f) table |
 | `envsim/simulator.py` | per-step solve: LU of (I−ΓD), Schur complement on nonlinear ports, chord/Newton with real 2×2 Jacobians |
 | `envsim/results.py`, `analysis.py` | spectra (tone-calibrated), PSD, range FFT, ACLR, AM-AM/AM-PM, JSON export |
 | `envsim/registry.py` | block catalog with JSON schemas (`catalog()`), `@register` for custom blocks |
 | `envsim/ui/` | stdlib HTTP server + single-page UI (netlist editor, RF schematic, runs, Plotly plots); `static/symbols.js` holds the RF block symbols, signal-flow layout and wire router |
+
+## Record blocks
+
+A `record` block is an ideal, noiseless, matched thru (`S = [[0,1],[1,0]]` in every zone).
+Insert it anywhere in the chain to mark a stage whose waves you want to inspect; it does not
+change the circuit (no loss, no reflection, no noise, no RNG draws, verified bit-exact in
+`tests/test_record.py`). Leave `out` open to record the end of a chain into Z0.
+
+```json
+{"id": "rec_rx", "type": "record", "params": {"label": "RX (LNA out)", "waves": "both", "analysis": "inherit"}}
+```
+
+| param | meaning |
+|---|---|
+| `label` | name in the results panel (empty = block id) |
+| `waves` | `forward` (in→out), `reverse` (out→in) or `both` |
+| `analysis` | `inherit` (netlist `range_fft` for baseband records, `aclr` for RF records), `none`, `range_fft`, `aclr` |
+
+Python: `res.records`, `res.record("rec_rx", "forward", zone=1)`.
+`analyze()` returns `datasets` — the netlist probes (or the open chain ends if no probes are set)
+followed by one data set per record block; the UI results panel switches between them, and
+clicking a record block in the schematic selects its data. `meta.default_dataset` picks the data
+set shown first. `examples/run_examples.py` writes one extra PNG per record block.
 
 ## Netlist format (shared by Python, examples and UI)
 

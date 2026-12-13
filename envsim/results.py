@@ -76,9 +76,24 @@ class Result:
         x = self.wave(ref, kind, zone)
         return spectrum(x[int(len(x) * start_frac):], self.h, win)
 
+    # ---- record blocks
+    @property
+    def records(self):
+        """Names of the record blocks in netlist order."""
+        return [n for n, b in self.sim.c.blocks.items() if b.TYPE == "record"]
+
+    def record(self, name, direction="forward", zone=1):
+        """Wave stored by record block ``name``: 'forward' (in -> out) or 'reverse' (out -> in)."""
+        blk = self.sim.c.blocks.get(name)
+        if blk is None or blk.TYPE != "record":
+            raise KeyError(f"no record block '{name}' (records: {self.records})")
+        if direction not in ("forward", "reverse"):
+            raise ValueError("direction must be 'forward' or 'reverse'")
+        return self.wave(f"{name}.in" if direction == "forward" else f"{name}.out", "a", zone)
+
     def summary(self):
         return {"runtime_s": round(self.runtime, 3), "steps": int(len(self.t)), "h": self.h,
-                "zones": self.Z, "ports": len(self.ports),
+                "zones": self.Z, "ports": len(self.ports), "records": self.records,
                 "newton_mean_its": float(np.mean(self.newton_its)) if self.newton_its.any() else 0.0,
                 "newton_max_its": int(self.newton_its.max()), "warnings": self.warnings}
 

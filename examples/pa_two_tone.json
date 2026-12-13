@@ -5,10 +5,11 @@
   "blocks": [
     {"id": "src", "type": "source", "params": {"waveform": "two_tone", "power_dbm": -12, "spacing_hz": 4.8828125e6, "ramp_up": 2e-7}},
     {"id": "pa", "type": "amplifier", "params": {"gain_db": 25, "model": "rapp", "p1db_out_dbm": 20, "rapp_p": 2, "am_pm_deg": 5, "s22_db": -15}},
+    {"id": "rec_out", "type": "record", "params": {"label": "PA out (fwd + reflected)", "waves": "both"}},
     {"id": "iso", "type": "attenuator", "params": {"loss_db": 0.5}},
     {"id": "load", "type": "termination", "params": {"gamma_mag": 0.2, "gamma_phase_deg": 90}}
   ],
-  "connections": [["src.out", "pa.in"], ["pa.out", "iso.in"], ["iso.out", "load.p"]],
+  "connections": [["src.out", "pa.in"], ["pa.out", "rec_out.in"], ["rec_out.out", "iso.in"], ["iso.out", "load.p"]],
   "meta": {"description": "Two tones near compression: IM3/IM5 sidebands in zone 1, harmonics in zones 2–3; Newton handles the delay-free loop between PA output and the mismatched load.",
            "probes": ["load.p", "pa.in"], "plot": "spectrum"}
 }
