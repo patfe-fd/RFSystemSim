@@ -142,7 +142,10 @@ class Block:
         unknown = set(params) - set(known)
         if unknown:
             raise ValueError(f"{self.TYPE} '{name}': unknown parameter(s) {sorted(unknown)}")
-        self.p = {k: coerce(par, params.get(k)) for k, par in known.items()}
+        try:
+            self.p = {k: coerce(par, params.get(k)) for k, par in known.items()}
+        except (TypeError, ValueError) as e:
+            raise ValueError(f"{self.TYPE} '{name}': {e}") from None
         self.ctx: SimContext | None = None
         self.connected: set | None = None   # connected port names, set by the simulator before setup()
 

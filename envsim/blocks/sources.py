@@ -103,9 +103,9 @@ class SignalSource(Block):
         A = np.sqrt(2 * 10 ** ((self.p["power_dbm"] - 30) / 10))
         wf = self.p["waveform"]
         fr = ctx.frame(self.p["frame"])
-        bb = fr.is_baseband
-        zone = 0 if bb else 1
-        g_ref = self._gamma_at(fr.f0 + self.p["offset_hz"], bb)       # Γs at carrier + offset
+        is_bb = fr.is_baseband
+        zone = 0 if is_bb else 1
+        g_ref = self._gamma_at(fr.f0 + self.p["offset_hz"], is_bb)       # Γs at carrier + offset
         if wf != "off" and abs(g_ref) >= 1.0:
             raise ValueError(f"source '{self.name}': |Γs| = 1 ({self.imp.mode}) has no defined available power; "
                              f"use waveform 'off' or a lossy source impedance")
@@ -152,7 +152,7 @@ class SignalSource(Block):
             if self.imp.mode == "gamma":
                 g = self.p["gamma_mag"]                               # legacy expression (bit-identical)
             else:
-                g = abs(self._gamma_at(zone * fr.f0, bb))             # zone centre, as LinearBlock
+                g = abs(self._gamma_at(zone * fr.f0, is_bb))             # zone centre, as LinearBlock
             self.wave[:, zone] += np.sqrt(1 - g ** 2) * ctx.cgauss(N, ctx.noise_var(ctx.temperature if self.p["temperature"] is None else self.p["temperature"]))
         # internal impedance: constant modes -> diagonal Γ (zone 0 real DC value); RLC -> the
         # termination's pole-residue model (noiseless copy, the source noise is added above)

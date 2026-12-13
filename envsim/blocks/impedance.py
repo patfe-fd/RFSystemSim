@@ -126,7 +126,15 @@ class Impedance:
 
     # ------------------------------------------------------------------ Γ(f)
     def _poly(self, z0):
-        """Γ(s) = N(s)/D(s), coefficient arrays (highest power first)."""
+        """Γ(s) = N(s)/D(s), coefficient arrays (highest power first, leading zeros trimmed)."""
+        N, D = self._poly_raw(z0)
+        D = np.trim_zeros(D, "f")
+        N = np.trim_zeros(N, "f")
+        if N.size == 0:
+            N = np.zeros(1)
+        return N, D
+
+    def _poly_raw(self, z0):
         if self.mode == "rlc_series":
             R, L, C = self.R, self.L, self.C
             if C is None:                                   # Z = R + sL
@@ -206,7 +214,7 @@ class Impedance:
         if z0 in self._pr:
             return self._pr[z0]
         N, D = self._poly(z0)
-        k = N[0] / D[0] if N.size == D.size else 0.0
+        k = N[0] / D[0] if N.size == D.size else 0.0      # (leading zeros already trimmed)
         Nr = np.polysub(N, k * D)                           # strictly proper remainder
         lead = D[0]
         poles = np.roots(D).astype(complex)
