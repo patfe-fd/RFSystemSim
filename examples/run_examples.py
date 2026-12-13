@@ -22,12 +22,12 @@ OUT = HERE / "out"
 def run(path: Path):
     net = json.loads(path.read_text())
     res = es.run_netlist(net)
-    an = analyze(res, net)
+    an = res.to_dict() if getattr(res, "mode", None) == "ac" else analyze(res, net)
     OUT.mkdir(exist_ok=True)
     figure(an["plots"], net["name"], OUT / f"{path.stem}.png")
-    for ds in an["datasets"][1:]:                      # one figure per record block
+    for ds in an.get("datasets", [])[1:]:              # one figure per record block (transient)
         figure(ds["plots"], f"{net['name']} — record {ds['label']}", OUT / f"{path.stem}__{ds['id']}.png")
-    print(f"{path.stem:18s} {an['summary']['runtime_s']:6.2f} s  metrics={json.dumps(an['metrics'])}")
+    print(f"{path.stem:28s} {an['summary']['runtime_s']:6.2f} s  metrics={json.dumps(an['metrics'])}")
     return an
 
 
@@ -36,6 +36,12 @@ def figure(plots, title, out):
     fig, axes = plt.subplots(len(plots), 1, figsize=(9, 3.2 * len(plots)), squeeze=False)
     axes = axes[:, 0]
     for ax, p in zip(axes, plots):
+        if p.get("kind") == "smith":
+            import numpy as np
+            th = np.linspace(0, 2 * np.pi, 361)
+            ax.plot(np.cos(th), np.sin(th), color="0.6", lw=0.8)
+            ax.axhline(0, color="0.8", lw=0.6)
+            ax.set_aspect("equal")
         for tr in p["traces"]:
             ax.plot(tr["x"], tr["y"], lw=0.9, label=tr["name"])
         ax.set_title(p["title"]); ax.set_xlabel(p["xlabel"]); ax.set_ylabel(p["ylabel"])

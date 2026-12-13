@@ -1,0 +1,86 @@
+{
+  "name": "AC: linear cascade with mismatch",
+  "sim": {
+    "mode": "ac",
+    "f_start": 75500000000.0,
+    "f_stop": 78500000000.0,
+    "n_points": 601,
+    "sweep": "lin",
+    "noise": true,
+    "ports": [
+      "src",
+      "load"
+    ]
+  },
+  "frames": [
+    {
+      "name": "main",
+      "kind": "fixed",
+      "f0": 77000000000.0
+    }
+  ],
+  "blocks": [
+    {
+      "id": "src",
+      "type": "source",
+      "params": {
+        "gamma_mag": 0.1
+      }
+    },
+    {
+      "id": "bpf",
+      "type": "bandpass",
+      "params": {
+        "f_center": 77000000000.0,
+        "bandwidth": 1200000000.0,
+        "order": 5,
+        "ripple_db": 0.1
+      }
+    },
+    {
+      "id": "cable",
+      "type": "delay_line",
+      "params": {
+        "tau": 8e-10,
+        "loss_db": 1.5
+      }
+    },
+    {
+      "id": "step",
+      "type": "mismatch",
+      "params": {
+        "gamma_mag": 0.2,
+        "gamma_phase_deg": 30
+      }
+    },
+    {
+      "id": "load",
+      "type": "termination",
+      "params": {
+        "gamma_mag": 0.3,
+        "gamma_phase_deg": 60
+      }
+    }
+  ],
+  "connections": [
+    [
+      "src.out",
+      "bpf.in"
+    ],
+    [
+      "bpf.out",
+      "cable.in"
+    ],
+    [
+      "cable.out",
+      "step.p1"
+    ],
+    [
+      "step.p2",
+      "load.p"
+    ]
+  ],
+  "meta": {
+    "description": "AC sweep of the linear cascade: Chebyshev bandpass, lossy cable and a step discontinuity. Network S-parameters are referred to Z0 at src and load; noise PSD and NF use the actual source and load reflections (standing-wave ripple from the 0.8 ns cable)."
+  }
+}
