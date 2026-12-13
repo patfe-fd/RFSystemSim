@@ -240,7 +240,10 @@ class Block:
 
     def noise_correlation(self, f, ctx) -> np.ndarray:
         """Noise-wave correlation C(f) = E[n n^H] (F, P, P) in W/Hz.  Default: Bosma for passive
-        blocks, k T (I - S S^H).  Active blocks must override (no silent fallback)."""
+        blocks, k T (I - S S^H).  Active blocks must override (no silent fallback).
+        Blocks flagged ``noise_passive = False`` (noiseless in the envelope mode) are noiseless here too."""
+        if getattr(self, "noise_passive", True) is False:
+            return np.zeros((np.size(f), self.n_ports, self.n_ports), complex)
         S = self.s_matrix(f, ctx)
         if S.size and np.linalg.svd(S, compute_uv=False).max() > 1 + 1e-9:
             raise ACNotSupportedError(

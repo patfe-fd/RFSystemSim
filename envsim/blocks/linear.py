@@ -183,7 +183,11 @@ class ConstantSBlock(LinearBlock):
     def s_matrix(self, f, ctx):
         """AC: the same constant matrices as the envelope model (S_dc for baseband-frame blocks)."""
         bb = ctx.frame(self.p["frame"]).is_baseband
-        return _broadcast_S(self.S_dc() if bb else self.S(), f)
+        S = self.S_dc() if bb else self.S()
+        if not np.any(S) and self.n_ports > 1:
+            ctx.warnings.append(f"{self.TYPE} '{self.name}' has S = 0 in frame '{self.p['frame']}' "
+                                f"(no model for this frame kind, as in the envelope mode)")
+        return _broadcast_S(S, f)
 
     def build_models(self):
         S = self.S()
@@ -273,8 +277,17 @@ class Circulator(ConstantSBlock):
     def S(self):
         t = 10 ** (-self.p["loss_db"] / 20)
         i = 10 ** (-self.p["isolation_db"] / 20)
-        S = np.array([[0, i, t], [t, 0, i], [i, t, 0]], complex)
-        return S / max(1.0, np.linalg.svd(S, compute_uv=False).max())   # t + i > 1 would be active -> keep passive
+        # isolation path with 180 deg phase: sigma_max = sqrt(t^2 + t i + i^2) (minimum over the phase),
+        # passive for all practical loss/isolation pairs while |S21| and |S12| keep their specified values;
+        # only if that is still > 1 (e.g. loss 0 dB with finite isolation) is S scaled down, with a warning
+        S = np.array([[0, -i, t], [t, 0, -i], [-i, t, 0]], complex)
+        smax = np.linalg.svd(S, compute_uv=False).max()
+        if smax > 1 + 1e-12:
+            import warnings
+            warnings.warn(f"circulator '{self.name}': loss {self.p['loss_db']} dB with isolation "
+                          f"{self.p['isolation_db']} dB is not passive; S scaled by 1/{smax:.6f}")
+            S = S / smax
+        return S
 
 
 class Coupler(ConstantSBlock):
@@ -430,8 +443,11 @@ class TouchstoneBlock(RationalBlock):
     def ac_setup(self, ctx):
         super().ac_setup(ctx)
         import skrf as rf
+        if abs(float(self.p["z0"]) - ctx.z0) > 1e-12 * ctx.z0:
+            raise ValueError(f"touchstone '{self.name}': z0 = {self.p['z0']} Ω differs from the AC reference "
+                             f"impedance sim.z0 = {ctx.z0} Ω; all blocks must share the common Z0")
         net = rf.Network(self.p["path"])
-        net.renormalize(self.p["z0"])
+        net.renormalize(ctx.z0)
         self._net = net
         self.p["n_ports_file"] = net.nports
 
@@ -457,6 +473,25 @@ class TouchstoneBlock(RationalBlock):
             sub = net.interpolate(rf.Frequency.from_f(fu[~on_grid], unit="hz"), kind="linear", coords="cart")
             out[~on_grid] = sub.s
         return out[inv.reshape(-1)]
+
+    PASSIVITY_TOL = 1e-3      # measured data: tolerate tiny non-passivity (noise clipped, warned)
+
+    def noise_correlation(self, f, ctx):
+        """Bosma from the measured data; slight non-passivity (sigma_max - 1 <= PASSIVITY_TOL, measurement
+        noise) is tolerated by clipping the negative eigenvalues of C, with a warning."""
+        from .base import bosma_correlation
+        S = self.s_matrix(f, ctx)
+        smax = np.linalg.svd(S, compute_uv=False).max()
+        if smax > 1 + self.PASSIVITY_TOL:
+            raise ACNotSupportedError(f"touchstone '{self.name}': data are active (sigma_max = {smax:.6f}); "
+                                      f"Bosma noise needs passive data")
+        C = bosma_correlation(S, self.ac_temperature(ctx))
+        if smax > 1 + 1e-9:
+            ctx.warnings.append(f"touchstone '{self.name}': slightly non-passive data (sigma_max = {smax:.6f}); "
+                                f"negative noise eigenvalues clipped")
+            w, V = np.linalg.eigh(C)
+            C = (V * np.clip(w, 0, None)[:, None, :]) @ np.swapaxes(V.conj(), -1, -2)
+        return C
 
     def S_of_f(self, f):
         f = np.asarray(f, float)
@@ -503,6 +538,9 @@ class IFFilter(LinearBlock):
             b, a = self._butter()
             _, H = signal.freqs(b, a, worN=2 * np.pi * f)
             S[:, 1, 0] = 10 ** (self.p["gain_db"] / 20) * H
+        else:
+            ctx.warnings.append(f"if_filter '{self.name}' is in RF frame '{self.p['frame']}': no RF model, S = 0 "
+                                f"(as in the envelope mode); use frame 'bb'")
         return S
 
     def noise_correlation(self, f, ctx):

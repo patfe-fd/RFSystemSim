@@ -120,13 +120,15 @@ class Amplifier(Block):
         if self.p["model"] == "poly":
             c = self.p["poly_coeffs"]
             c = __import__("json").loads(c) if isinstance(c, str) else c
-            return g * float(np.asarray(c, float).ravel()[0])
+            c = np.asarray(c or [1.0], float).ravel()        # same fallback as the envelope model
+            return g * float(c[0])
         return g
 
     def s_matrix(self, f, ctx):
         f = np.atleast_1d(np.asarray(f, float))
         S = np.zeros((f.size, 2, 2), complex)
         if ctx.frame(self.p["frame"]).is_baseband:     # envelope model acts on zones >= 1 only
+            ctx.warnings.append(f"amplifier '{self.name}' is in a baseband frame: no zone-0 model, S = 0")
             return S
         P = self.p
         S[:, 0, 0] = 10 ** (P["s11_db"] / 20) * np.exp(1j * np.deg2rad(P["s11_deg"]))

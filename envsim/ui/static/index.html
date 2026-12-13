@@ -127,7 +127,7 @@ const SIM_FIELDS = [["h","float","s","time step"],["n_steps","int","","number of
   ["noise","bool","","thermal + device noise"],["seed","int","","RNG seed"]];
 const AC_FIELDS = [["f_start","float","Hz","sweep start"],["f_stop","float","Hz","sweep stop"],["n_points","int","","number of points"],
   ["sweep","choice","",["lin","log"]],["noise","bool","","AC noise analysis (PSD, NF)"],["ports","list","","port blocks (source/termination ids) or unconnected blk.port"],
-  ["nf_ports","list","","NF input, output (default: first, last port)"],["temperature","float","K","global noise temperature"],["z0","float","Ω","reference impedance"]];
+  ["nf_ports","list","","NF input, output (default: first, last port)"],["freqs","list","Hz","explicit frequencies (replace f_start/f_stop/n_points)"],["temperature","float","K","global noise temperature"],["z0","float","Ω","reference impedance"]];
 const META_FIELDS = [["analysis","choice","",["","range_fft","aclr"]],["output","str","","output port (range FFT)"],
   ["probes","list","","ports to plot, comma separated"],["max_range","float","m",""],["channel_bw","float","Hz",""],["skip_frac","float","","discard start-up fraction"]];
 let CAT = null, TYPES = {}, NET = null, openCards = new Set();
@@ -163,7 +163,7 @@ function render(){
   const sf=$("#simForm"); sf.innerHTML="";
   const isAC=NET.sim.mode==="ac";
   gridRow(sf,"mode",input("choice",isAC?"ac":"transient",v=>{ if(v==="ac"){ NET.sim.mode="ac";
-      if(NET.sim.f_start==null){const f0=(NET.frames[0]||{}).f0||1e9; NET.sim.f_start=0.95*f0; NET.sim.f_stop=1.05*f0; NET.sim.n_points=201;} }
+      if(NET.sim.f_start==null){const fm=NET.frames.find(f=>f.name==="main")||NET.frames[0]; const f0=(fm&&fm.f0)||77e9; NET.sim.f_start=0.95*f0; NET.sim.f_stop=1.05*f0; NET.sim.n_points=201;} }
     else delete NET.sim.mode; sync(true)},["transient","ac"]),"",null);
   (isAC?AC_FIELDS:SIM_FIELDS).forEach(([k,t,u,h])=>gridRow(sf,k,input(t,NET.sim[k],v=>{NET.sim[k]=v;sync()},Array.isArray(h)?h:null),u,null));
   const info=document.createElement("div"); info.className="help";
@@ -269,7 +269,8 @@ function showResult(res){
   const items = s.mode==="ac"
     ? [["mode","AC small-signal"],["runtime",s.runtime_s+" s"],["points",s.points],["ports",(s.ports||[]).join(", ")]]
     : [["runtime",s.runtime_s+" s"],["steps",s.steps],["zones",s.zones],["ports",s.ports],["Newton its (mean/max)",`${s.newton_mean_its.toFixed(2)} / ${s.newton_max_its}`]];
-  (s.warnings||[]).forEach(w=>$("#msgs").innerHTML+=`<div class="msg warn">${w}</div>`);
+  document.querySelectorAll("#msgs .runwarn").forEach(e=>e.remove());
+  if(s.mode==="ac") (s.warnings||[]).filter(w=>!/unconnected/.test(w)).forEach(w=>{const d=document.createElement("div"); d.className="msg warn runwarn"; d.textContent=w; $("#msgs").appendChild(d);});
   const met=res.metrics||{};
   if(met.peaks) met.peaks.forEach((p,i)=>items.push([`peak ${i+1}`,`${p.range_m} m · ${p.dBm} dBm`]));
   Object.entries(met).forEach(([k,v])=>{ if(k!=="peaks"&&typeof v==="object") Object.entries(v).forEach(([kk,vv])=>items.push([`${k} ${kk}`,typeof vv==="number"?vv.toFixed(2):vv])) });

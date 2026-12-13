@@ -61,7 +61,20 @@ class ACConfig:
     @classmethod
     def from_dict(cls, d):
         d = dict(d or {})
-        return cls(**{k: v for k, v in d.items() if k in cls.__dataclass_fields__})
+        # null values (e.g. a cleared UI field) mean "default"
+        cfg = cls(**{k: v for k, v in d.items() if k in cls.__dataclass_fields__ and v is not None
+                     and not (k in ("freqs", "ports", "nf_ports") and v == [])})
+        try:
+            cfg.temperature = float(cfg.temperature)
+            cfg.z0 = float(cfg.z0)
+            cfg.n_points = int(cfg.n_points)
+        except (TypeError, ValueError) as e:
+            raise ValueError(f"AC sim section: {e}") from None
+        if cfg.temperature < 0 or cfg.z0 <= 0:
+            raise ValueError("AC sim section: temperature must be >= 0 K and z0 > 0")
+        if cfg.nf_ports is not None and (not isinstance(cfg.nf_ports, (list, tuple)) or len(cfg.nf_ports) != 2):
+            raise ValueError("AC sim section: nf_ports must be a list [input, output]")
+        return cfg
 
     def frequencies(self):
         if self.freqs is not None:
@@ -82,7 +95,7 @@ class ACConfig:
                 raise ValueError(f"sweep must be 'lin' or 'log', not '{self.sweep}'")
         if f.ndim != 1 or f.size == 0 or not np.all(np.isfinite(f)) or np.any(f < 0):
             raise ValueError("AC frequencies must be a non-empty list of finite values >= 0")
-        return f
+        return np.unique(f)            # ascending, without duplicates (skrf export needs monotonic f)
 
 
 @dataclass
@@ -91,6 +104,7 @@ class ACContext:
     temperature: float = T0
     z0: float = 50.0
     f: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    warnings: list = field(default_factory=list)      # blocks report degenerate AC models here
 
     def frame(self, name):
         try:
@@ -124,6 +138,7 @@ class ACAnalysis:
         self.blocks = list(self.c.blocks.values())
         for b in self.blocks:
             b.ac_setup(self.ctx)
+        self.ctx.warnings = self.warnings
         off = 0
         self.slices = {}
         self.port_index = {}
@@ -186,22 +201,29 @@ class ACAnalysis:
 
     # -------------------------------------------------------------- network S-parameters
     def _network_s(self):
-        """Port blocks replaced by matched Z0 reference ports: detach them, inject at the
-        network-side terminal q_j and read b at q_i."""
-        M, F, P = self.M, self.f.size, len(self.ports)
-        G = self.G.copy()
-        S = self.S.copy()
+        """Network S-parameters referred to Z0 at the designated ports: the port blocks stay in
+        place with S = 0 (matched Z0 reference ports, their own Γ does not enter).  Port j is
+        driven by a unit wave emitted by its port block (or injected into a dangling port);
+        S_ij is the wave delivered to port i (incident on its port block / leaving the dangling port)."""
+        M, P = self.M, len(self.ports)
+        S0 = self.S.copy()
         for p in self.ports:
             if p["x"] is not None:
-                G[p["x"], :] = G[:, p["x"]] = 0.0
-                G[p["q"], :] = G[:, p["q"]] = 0.0
-                S[:, p["x"], :] = S[:, :, p["x"]] = 0.0
-        q = [p["q"] for p in self.ports]
-        E = np.zeros((M, P))
-        E[q, np.arange(P)] = 1.0
-        A = _solve(np.eye(M) - G @ S, E)                 # (F, M, P)
-        B = S @ A
-        return B[:, q, :]
+                S0[:, p["x"], :] = S0[:, :, p["x"]] = 0.0
+        rhs = np.zeros((M, P))
+        for j, p in enumerate(self.ports):
+            if p["x"] is not None:
+                rhs[:, j] = self.G[:, p["x"]]          # emitted wave n_x enters the network via Γ
+            else:
+                rhs[p["q"], j] = 1.0                   # incident wave injected at the dangling port
+        A = _solve(np.eye(M) - self.G @ S0, rhs)       # (F, M, P)
+        out = np.empty((self.f.size, P, P), complex)
+        for i, p in enumerate(self.ports):
+            if p["x"] is not None:
+                out[:, i, :] = A[:, p["x"], :]
+            else:
+                out[:, i, :] = np.einsum("fm,fmp->fp", S0[:, p["q"], :], A)
+        return out
 
     # -------------------------------------------------------------- actual circuit
     def _circuit_solve(self):
@@ -214,7 +236,7 @@ class ACAnalysis:
             if p["x"] is not None:
                 rows.append(self.TG[:, p["x"], :])                     # a incident on the port block
             else:
-                r = (self.S @ self.TG)[:, p["q"], :].copy()            # b leaving the dangling port
+                r = np.einsum("fm,fmn->fn", self.S[:, p["q"], :], self.TG)   # b leaving the dangling port
                 r[:, p["q"]] += 1.0
                 rows.append(r)
         self.R = np.stack(rows, 1)                                     # (F, P, M)
@@ -255,7 +277,7 @@ class ACAnalysis:
             if po["x"] is not None:
                 g = self.Tinv[:, po["x"], pi["q"]]
             else:
-                g = (self.S @ self.Tinv)[:, po["q"], pi["q"]]
+                g = np.einsum("fm,fm->f", self.S[:, po["q"], :], self.Tinv[:, :, pi["q"]])
             N_in = K_BOLTZMANN * T0 * np.abs(g) ** 2
         N_other = sum(v[:, k] for name, v in self.contrib.items() if name not in (pi["block"], po["block"]))
         with np.errstate(divide="ignore", invalid="ignore"):
@@ -276,11 +298,13 @@ class ACAnalysis:
                 raise ValueError(f"source '{source}' must be a one-port block id or 'blk.port'")
             j = self.slices[source].start
         i = self.port_index[ref]
-        a = self.TG[:, :, j]
+        # emitted wave of a connected port enters via Γ; at an unconnected port the unit wave is
+        # injected as the incident wave a_j (otherwise it would leave into Z0 and excite nothing)
+        a = self.TG[:, :, j] if self.partner[j] >= 0 else self.Tinv[:, :, j]
         if kind == "a":
             return a[:, i].copy()
         if kind == "b":
-            return np.einsum("fm,fm->f", self.S[:, i, :], a) + (1.0 if i == j else 0.0)
+            return np.einsum("fm,fm->f", self.S[:, i, :], a) + (1.0 if (i == j and self.partner[j] >= 0) else 0.0)
         raise ValueError("kind must be 'a' or 'b'")
 
     # -------------------------------------------------------------- run
@@ -293,6 +317,8 @@ class ACAnalysis:
         nf_ports = None
         if self.cfg.noise:
             noise_psd = self._noise()
+            if self.cfg.nf_ports is not None and len(self.ports) < 2:
+                raise ValueError("nf_ports given but fewer than 2 AC ports are defined")
             if len(self.ports) >= 2:
                 nf_ports = list(self.cfg.nf_ports or [self.ports[0]["name"], self.ports[-1]["name"]])
                 nf = self.nf_db(*nf_ports)

@@ -183,8 +183,8 @@ def test_splitter_and_single_block_matrices():
         ([("sp", "splitter", {})], ["sp.sum", "sp.a", "sp.b"],
          np.array([[0, t, t], [t, 0, 0], [t, 0, 0]])),
         ([("c", "circulator", {"loss_db": 0.7, "isolation_db": 22.0})], ["c.p1", "c.p2", "c.p3"],
-         # circulant: σ_max = t + i > 1 here -> block normalises to σ_max = 1 (passivity fix, as for the coupler)
-         (lambda tt, i: np.array([[0, i, tt], [tt, 0, i], [i, tt, 0]], complex) / max(1.0, tt + i))(db2mag(-0.7), db2mag(-22.0))),
+         # isolation path carries 180° (keeps |S21|, |S12| as specified and S passive, σ_max = sqrt(t²+ti+i²))
+         (lambda tt, i: np.array([[0, -i, tt], [tt, 0, -i], [-i, tt, 0]], complex))(db2mag(-0.7), db2mag(-22.0))),
         ([("a", "attenuator", {"loss_db": 4.0, "phase_deg": -33.0})], ["a.in", "a.out"], attenuator_S(4.0, -33.0)),
         ([("m", "mismatch", {"gamma_mag": 0.35, "gamma_phase_deg": 110.0})], ["m.p1", "m.p2"],
          mismatch_S(polar(0.35, 110.0))),
@@ -501,5 +501,57 @@ def test_default_circulator_is_passive():
     """Regression (found by the AC thermal-equilibrium test): the circulant S with t + i > 1 was
     active (σ_max = 1.022 for the defaults) -> indefinite Bosma C.  Now σ_max ≤ 1."""
     from envsim.blocks.linear import Circulator
-    for kw in ({}, {"loss_db": 0.0, "isolation_db": 25.0}, {"loss_db": 0.5, "isolation_db": 20.0}):
-        assert np.linalg.svd(Circulator("c", **kw).S(), compute_uv=False).max() <= 1 + 1e-12
+    for kw in ({}, {"loss_db": 0.5, "isolation_db": 20.0}):
+        S = Circulator("c", **kw).S()
+        assert np.linalg.svd(S, compute_uv=False).max() <= 1 + 1e-12
+        assert abs(abs(S[1, 0]) - db2mag(-kw.get("loss_db", 0.3))) < 1e-12        # specified loss kept
+        assert abs(abs(S[0, 1]) - db2mag(-kw.get("isolation_db", 25.0))) < 1e-12  # specified isolation kept
+    with pytest.warns(UserWarning, match="not passive"):                          # loss 0 + finite isolation
+        S = Circulator("c", loss_db=0.0, isolation_db=25.0).S()
+    assert np.linalg.svd(S, compute_uv=False).max() <= 1 + 1e-12
+
+
+# ============================================================================ review regressions
+def test_direct_thru_between_port_blocks():
+    """Two port blocks wired directly: network S is an ideal thru (was 0 before the review fix)."""
+    res = run_ac([("src", "source", {"gamma_mag": 0.4}), ("load", "termination", {"gamma_mag": 0.3})],
+                 [["src.out", "load.p"]], freqs=[77e9], ports=["src", "load"])
+    assert maxabs(res.s[0] - np.array([[0, 1], [1, 0]])) < 1e-15
+
+
+def test_transfer_from_dangling_port():
+    """A unit wave injected at an unconnected port excites the network (S21 of a lone attenuator)."""
+    res = run_ac([("a", "attenuator", {"loss_db": 3.0})], [], freqs=[77e9], ports=["a.in", "a.out"])
+    assert abs(res.transfer("a.out", "a.in", "b")[0] - res.s[0, 1, 0]) < 1e-15
+    assert abs(res.s[0, 1, 0] - db2mag(-3.0)) < 1e-15
+
+
+def test_ac_config_validation(tmp_path):
+    """Clear errors: nf_ports of wrong length, touchstone z0 != sim.z0; null fields mean default."""
+    with pytest.raises(ValueError, match="nf_ports"):
+        run_ac([("a", "attenuator", {})], [], freqs=[77e9], ports=["a.in", "a.out"], noise=True, nf_ports=["a.in"])
+    res = run_ac([("a", "attenuator", {"loss_db": 6.0})], [], freqs=[77e9], ports=["a.in", "a.out"],
+                 noise=True, temperature=None, n_points=None)
+    assert abs(res.nf_db[0] - 6.0) < 1e-9
+    f = np.array([76e9, 77e9, 78e9])
+    net = skrf.Network(frequency=skrf.Frequency.from_f(f, unit="hz"), s=np.zeros((3, 2, 2)), z0=50)
+    net.write_touchstone(str(tmp_path / "z"))
+    with pytest.raises(ValueError, match="z0"):
+        run_ac([("ts", "touchstone", {"path": str(tmp_path / "z.s2p"), "z0": 75.0})], [], freqs=[77e9],
+               ports=["ts.p1", "ts.p2"])
+
+
+def test_touchstone_slightly_nonpassive_noise(tmp_path):
+    """Measured data with |S21| = 1 + 5e-5 still give noise (clipped, warning), > 1e-3 raises."""
+    f = np.array([76e9, 77e9, 78e9])
+    for eps, ok in ((5e-5, True), (1e-2, False)):
+        S = np.zeros((3, 2, 2), complex); S[:, 1, 0] = S[:, 0, 1] = 1 + eps
+        skrf.Network(frequency=skrf.Frequency.from_f(f, unit="hz"), s=S, z0=50).write_touchstone(str(tmp_path / "n"))
+        args = ([("t1", "termination", {}), ("ts", "touchstone", {"path": str(tmp_path / "n.s2p")}),
+                 ("t2", "termination", {})], [["t1.p", "ts.p1"], ["ts.p2", "t2.p"]])
+        if ok:
+            res = run_ac(*args, freqs=[77e9], noise=True)
+            assert np.all(res.noise_psd >= 0) and any("non-passive" in w for w in res.warnings)
+        else:
+            with pytest.raises(ACNotSupportedError):
+                run_ac(*args, freqs=[77e9], noise=True)

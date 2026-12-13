@@ -24,8 +24,9 @@ def noise_correlation(self, f, ctx: ACContext) -> ndarray   # (F, P, P) complex 
   zone-0 model; all other blocks use their RF (zone ≥ 1) model evaluated at the absolute
   frequency. Chirp frames are irrelevant in AC (the sweep replaces the carrier).
 * Port order is **identical to the time-domain model** (`block.ports`), and S is
-  normalised to the common reference impedance Z0 of the netlist (power waves; Touchstone
-  data are renormalised to the block's `z0` parameter exactly as in the envelope mode).
+  normalised to the common reference impedance Z0 of the netlist, `sim.z0` (default 50 Ω).
+  Analytic blocks are defined in that Z0 by construction; Touchstone data are renormalised to
+  it, and a Touchstone block whose `z0` parameter differs from `sim.z0` raises `ValueError`.
 * `ctx` (`envsim.ac.ACContext`) carries `temperature` (global, K), `frames`, `frame(name)`
   and `z0`.
 
@@ -39,7 +40,11 @@ Defaults in `Block`:
   (0 K allowed and honoured) else the global `sim.temperature`. If S is active
   (σ_max(S) > 1 + 1e-9 at any frequency) and the block does not override
   `noise_correlation`, an `ACNotSupportedError` is raised instead of producing a
-  non-physical (indefinite) C.
+  non-physical (indefinite) C. Blocks flagged `noise_passive = False` (noiseless in the
+  envelope mode, e.g. `if_filter`, `bb_gain`) are noiseless in AC as well.
+* Blocks that have no model for their frame kind (e.g. `if_filter` in an RF frame, `amplifier`
+  in a baseband frame) return S = 0 exactly like the envelope mode, and add a warning to
+  `result.warnings`.
 
 ## 2. Spectral convention (stated once, also in `envsim/ac.py`)
 
@@ -60,8 +65,9 @@ Validation test 10 checks this numerically.
 | `termination` | `[[Γ]]` | Bosma at block T |
 | `attenuator`, `mismatch`, `splitter`, `circulator`, `coupler` | analytic constant S (same matrices as the envelope zone-1 model; coupler stays passive) | Bosma |
 | `bandpass` | analytic LC-ladder `lc_bandpass_S(f)` — **no rational fit** | Bosma |
-| `touchstone` | file data via scikit-rf: read, renormalise to `z0`, linear interpolation in Re/Im through `skrf.Network.interpolate`; **no rational fit**. Exact at data points. Any `f` outside the data range raises `ValueError` (no extrapolation). | Bosma |
+| `touchstone` | file data via scikit-rf: read, renormalise to `sim.z0`, linear interpolation in Re/Im through `skrf.Network.interpolate`; **no rational fit**. Exact at data points. Any `f` outside the data range raises `ValueError` (no extrapolation). | Bosma; slightly non-passive measured data (σ_max − 1 ≤ 1e-3) are accepted with negative noise eigenvalues clipped and a warning, beyond that `ACNotSupportedError` |
 | `delay_line` | `S21 = S12 = g·e^(−j2πfτ)`, `g = 10^(−loss/20)` | Bosma (= `kT(1−g²)` per port) |
+| `circulator` | `[[0, −i, t], [t, 0, −i], [−i, t, 0]]`: the isolation path carries 180° so that S is passive (σ_max = √(t² + ti + i²)) with the specified loss and isolation; if still active (loss 0 dB with finite isolation) S is scaled to σ_max = 1 with a warning. Same matrix in both modes. | Bosma |
 | `radar_channel` | `S11 = Γ_tx`, `S22 = Γ_rx`, `S21 = Σ_targets A_i e^(−j2πf·2R_i/c) + c_coup e^(−j2πf τ_c)`, `S12 = 0`; amplitudes as in the envelope model (λ of the block frame `f0`); Doppler ignored | Bosma (global T) |
 | `amplifier` | `S11`, `S12`, `S22` from parameters; `S21 = g·F′(0)` with `g = 10^(gain_db/20)` — the calibrated small-signal gain of the envelope model (F′(0) = 1 for linear/tanh/Rapp/cubic, `c₁` for poly). AM-PM and compression ignored. | NF: input-referred wave added to the incident wave at the core, `C₂₂ = kT₀(F−1)|S21|²`, others 0 (same model as transient) |
 | `source` | one-port `[[Γs]]`; acts as excitation/reference port. Power, waveform, modulation and phase noise ignored. | Bosma at block T (`kT(1−|Γs|²)`) |
@@ -70,6 +76,12 @@ Validation test 10 checks this numerically.
 | `mixer` | **v1: raises** `ACNotSupportedError("... frequency-conversion AC not yet supported ...")` | — |
 
 Unconnected ports are terminated in a noiseless Z0 load (as in the envelope mode).
+
+Noise of delays in AC is the Bosma correlation of the full S at each frequency (coherent
+sum of the paths, port-to-port correlation). The envelope mode approximates the lossy medium
+by uncorrelated per-port noise with the *incoherent* path sum `1 − Σ|g_i|² − |Γ|²` and adds no
+delay noise in baseband frames. Both agree for a single path (delay line) and to < 1e-4 kT for
+realistic radar-channel amplitudes; AC is the physically consistent one.
 
 ## 4. Solver
 
@@ -97,13 +109,15 @@ If `ports` is omitted, all one-port `source` and `termination` blocks are used i
 
 * **Network S-parameters** `s[f, i, j]`: S-matrix of the network seen from the designated
   ports with reference impedance Z0 at every port, i.e. the port blocks are *replaced by
-  matched Z0 reference ports* (their own Γ does not enter, as with a VNA). Computed by
-  disconnecting the port blocks, exciting `s = e_j` at the network-side terminal of port j
-  and reading `b` at the network-side terminal of port i.
+  matched Z0 reference ports* (their own Γ does not enter, as with a VNA). Computed with the
+  port blocks kept in place but S set to 0: port j's block emits a unit wave (a dangling port
+  gets a unit incident wave), and S_ij is the wave delivered to port i. Two port blocks wired
+  directly give an ideal thru.
 * **Node waves / transfer functions** `result.transfer(ref, source, kind="a"|"b")`: wave at
   any port `"blk.port"` of the *actual* circuit (all Γ, including port blocks) when the
   block `source` emits a unit wave (`n_source = 1`, i.e. the source's generated wave,
-  exactly like the envelope-mode source history term). For a CW source with peak phasor A
+  exactly like the envelope-mode source history term; for an unconnected `"blk.port"`
+  source the unit wave is injected as the incident wave of that port). For a CW source with peak phasor A
   in the envelope mode the steady-state wave at `ref` is `A·transfer(ref, src)`.
 * **Noise** (`sim.noise: true`):
   * `noise_psd[f, k]` — single-sided PSD (W/Hz) of the wave delivered by the network to
@@ -131,7 +145,9 @@ If `ports` is omitted, all one-port `source` and `termination` blocks are used i
         "z0": 50.0}
 ```
 
-* `freqs: [...]` (explicit list, Hz) replaces `f_start/f_stop/n_points/sweep`.
+* `freqs: [...]` (explicit list, Hz) replaces `f_start/f_stop/n_points/sweep`. Frequencies are
+  sorted ascending and de-duplicated. `null` values (and empty lists) mean "default".
+* `nf_ports` must be a two-element list `[input, output]` of AC ports.
 * `sweep`: `"lin"` (default) or `"log"` (requires `f_start > 0`).
 * Unknown keys are ignored by the transient config and vice versa, so one `sim` section
   may carry both; `mode` selects the analysis. The `sim` section is kept verbatim by

@@ -42,6 +42,7 @@ def _plotly_path():
     return next((c for c in cand if c.exists()), None)
 MAX_STEPS = 200_000
 MAX_AC_POINTS = 20_001
+MAX_AC_CELLS = 4_000_000          # F * M^2 bound: the solver holds a few dense (F, M, M) complex arrays
 
 
 def _clean(o):
@@ -69,6 +70,10 @@ def _run_job(jid, net):
             n = len(acfg.freqs) if isinstance(acfg.freqs, (list, tuple)) else int(acfg.n_points)
             if n > MAX_AC_POINTS:
                 raise ValueError(f"AC points {n} > UI limit {MAX_AC_POINTS}")
+            M = sum(b.n_ports for b in circ.blocks.values())
+            if n * M * M > MAX_AC_CELLS:
+                raise ValueError(f"AC problem too large for the UI: {n} points x {M}^2 ports > {MAX_AC_CELLS} "
+                                 f"(reduce n_points)")
             res = ACAnalysis(circ, acfg).run()
             job["progress"] = 1.0
             job["result"] = _clean(analyze_ac(res))
@@ -170,6 +175,8 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/validate":
             try:
                 c = Circuit.from_dict(net)
+                if str((net.get("sim") or {}).get("mode") or "transient").lower() == "ac":
+                    ACConfig.from_dict(net.get("sim", {})).frequencies()
                 self._json({"ok": True, "warnings": c.validate()})
             except Exception as e:
                 self._json({"ok": False, "error": f"{type(e).__name__}: {e}"})

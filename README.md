@@ -55,6 +55,9 @@ and E|n|² = 2kT/h, i.e. envelope power E|b|²/2 = PSD/h. Ports are one-port `so
 `blk.port`); network S-parameters are referred to Z0 at those ports, NF follows IEEE (input termination at T0, actual Γs).
 Mixers (frequency-conversion AC) are not supported yet and raise `ACNotSupportedError`. Details: `docs/ac_mode.md`.
 
+Note: the `circulator` isolation path now carries 180° (both modes) so the block is passive with the specified
+loss/isolation; the former matrix was active for the defaults (σ_max = 1.022 → indefinite Bosma noise).
+
 ## Conventions (verified)
 - Peak phasors in √W: available power |a|²/2; zone 0 real for RF nodes.
 - Thermal noise per sample: E|n|² = 2kT/h; passive blocks C = (2kT/h)(I − SSᴴ) (Bosma).
