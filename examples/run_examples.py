@@ -23,8 +23,18 @@ def run(path: Path):
     net = json.loads(path.read_text())
     res = es.run_netlist(net)
     an = res.to_dict() if getattr(res, "mode", None) == "ac" else analyze(res, net)
-    plots = an["plots"]
-    fig, axes = plt.subplots(len(plots), 1, figsize=(9, 3.2 * len(plots)))
+    OUT.mkdir(exist_ok=True)
+    figure(an["plots"], net["name"], OUT / f"{path.stem}.png")
+    for ds in an.get("datasets", [])[1:]:              # one figure per record block (transient)
+        figure(ds["plots"], f"{net['name']} — record {ds['label']}", OUT / f"{path.stem}__{ds['id']}.png")
+    print(f"{path.stem:28s} {an['summary']['runtime_s']:6.2f} s  metrics={json.dumps(an['metrics'])}")
+    return an
+
+
+def figure(plots, title, out):
+    plots = [p for p in plots if p["traces"]]
+    fig, axes = plt.subplots(len(plots), 1, figsize=(9, 3.2 * len(plots)), squeeze=False)
+    axes = axes[:, 0]
     for ax, p in zip(axes, plots):
         if p.get("kind") == "smith":
             import numpy as np
@@ -39,13 +49,10 @@ def run(path: Path):
         if "Range" in p["title"] or "spectra" in p["title"]:
             ymax = max(max(t["y"]) for t in p["traces"])
             ax.set_ylim(ymax - 120, ymax + 5)
-    fig.suptitle(net["name"], fontsize=10)
+    fig.suptitle(title, fontsize=10)
     fig.tight_layout()
-    OUT.mkdir(exist_ok=True)
-    fig.savefig(OUT / f"{path.stem}.png", dpi=110)
+    fig.savefig(out, dpi=110)
     plt.close(fig)
-    print(f"{path.stem:28s} {an['summary']['runtime_s']:6.2f} s  metrics={json.dumps(an['metrics'])}")
-    return an
 
 
 if __name__ == "__main__":

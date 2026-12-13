@@ -53,7 +53,7 @@ class Circuit:
         for b in self.blocks.values():
             for port in b.ports:
                 ref = f"{b.name}.{port}"
-                if ref not in used:
+                if ref not in used and not (b.TYPE == "record" and port == "out"):   # open record.out ends into Z0 (quick probing)
                     msgs.append(f"{ref} unconnected (terminated in Z0)")
         return msgs
 

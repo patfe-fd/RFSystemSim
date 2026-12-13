@@ -5,11 +5,12 @@ from .blocks.delay import DelayLine, RadarChannel
 from .blocks.sources import SignalSource
 from .blocks.nonlinear import Amplifier
 from .blocks.mixer import Mixer
+from .blocks.probe import Record
 from .frames import FRAME_SCHEMA
 
 BLOCK_TYPES = {cls.TYPE: cls for cls in [
     SignalSource, Termination, Attenuator, Mismatch, Splitter, Circulator, Coupler,
-    BandpassFilter, TouchstoneBlock, DelayLine, RadarChannel, Amplifier, Mixer, IFFilter, BasebandGain]}
+    BandpassFilter, TouchstoneBlock, DelayLine, RadarChannel, Amplifier, Mixer, IFFilter, BasebandGain, Record]}
 
 
 def register(cls):

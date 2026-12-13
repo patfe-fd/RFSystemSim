@@ -258,7 +258,8 @@ def test_amplifier_small_signal_gain(model, extra, c1):
 def env_cascade(df, h=2e-11, n=2500):
     blocks = [("src", "source", {"power_dbm": 0.0, "offset_hz": df, "gamma_mag": 0.3})] + CASCADE[1:]
     r = run(blocks, CASCADE_CONN, h=h, n_steps=n, K=1)
-    s = amp_of(0.0) * np.exp(1j * 2 * np.pi * df * r.t)
+    # power_dbm is the available power (conjugate match): emitted wave scaled by sqrt(1 - |Γs|^2)
+    s = amp_of(0.0) * np.sqrt(1 - 0.3 ** 2) * np.exp(1j * 2 * np.pi * df * r.t)
     k = slice(-300, None)
     return r.wave("ld.p", "a")[k] / s[k], r.wave("src.out", "a")[k] / s[k], blocks
 

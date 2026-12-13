@@ -14,6 +14,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .base import Block, Param, ACNotSupportedError
+from .impedance import Impedance, impedance_params, Z0_DEFAULT
 
 
 def _broadcast_S(S0, f):
@@ -197,24 +198,63 @@ class ConstantSBlock(LinearBlock):
         return out
 
 
+def check_port_number(blk):
+    """Validate the optional AC port number of a source/termination block."""
+    n = blk.p.get("port")
+    if n is not None and n < 1:
+        raise ValueError(f"{blk.TYPE} '{blk.name}': port number must be >= 1 (got {n})")
+
+
 def _polar(mag_db, phase_deg):
     return 10 ** (mag_db / 20) * np.exp(1j * np.deg2rad(phase_deg))
 
 
 class Termination(ConstantSBlock):
+    """One-port load with an impedance model (see envsim/blocks/impedance.py).
+
+    z_mode gamma / z / open / short: frequency-flat Γ (constant S, as before); rlc_series /
+    rlc_parallel: rational Γ(s) as a PoleResidue per RF zone (exact FOH recursion, chirp frames
+    included), zone 0 and baseband frames use the real DC value Γ(0).  Thermal noise: Bosma
+    k T (1 - |Γ|²) at the block temperature (envelope mode: evaluated at the zone centre k·f0,
+    white over the envelope band; AC: at every frequency).  ``port`` (int >= 1) marks the block
+    as an external AC port; the number sets the S-parameter order."""
     TYPE = "termination"
     CATEGORY = "passive"
-    DESCRIPTION = "One-port load with constant reflection coefficient Γ (emits thermal noise)."
+    DESCRIPTION = ("One-port load: Γ, R + jX, series/parallel RLC, open or short (emits thermal noise). "
+                   "Set 'port' to use it as a numbered AC port.")
     PORTS = ["p"]
-    PARAMS = [Param("gamma_mag", "float", 0.0, "", "|Γ|", min=0, max=1),
-              Param("gamma_phase_deg", "float", 0.0, "deg"),
-              Param("temperature", "float", None, "K", "noise temperature (empty = global)")]
+    PARAMS = impedance_params() + [
+        Param("port", "int", None, "", "AC port number (>= 1; empty = not a numbered port)", min=1),
+        Param("temperature", "float", None, "K", "noise temperature (empty = global)")]
+
+    def __init__(self, name, **params):
+        super().__init__(name, **params)
+        self.imp = Impedance(self.p, f"termination '{name}'")
+        check_port_number(self)
 
     def S(self):
-        return np.array([[self.p["gamma_mag"] * np.exp(1j * np.deg2rad(self.p["gamma_phase_deg"]))]])
+        """Constant modes: Γ in every RF zone (rational modes use build_models/s_matrix)."""
+        return np.array([[self.imp.gamma(0.0)]])
 
     def S_dc(self):
-        return self.S().real
+        return np.array([[self.imp.gamma_dc()]])
+
+    def build_models(self):
+        if not self.imp.is_rational:
+            return super().build_models()
+        out = {0: PoleResidue.constant(self.S_dc())}
+        pr = self.imp.pole_residue()
+        for k in range(1, self.ctx.Z):
+            out[k] = pr
+        return out
+
+    def s_matrix(self, f, ctx):
+        """AC: Γ(f) at the physical frequencies (real DC value for baseband-frame blocks)."""
+        f = np.atleast_1d(np.asarray(f, float))
+        z0 = getattr(ctx, "z0", Z0_DEFAULT)
+        if ctx.frame(self.p["frame"]).is_baseband:
+            return _broadcast_S([[self.imp.gamma_dc(z0)]], f)
+        return self.imp.gamma(f, z0).reshape(-1, 1, 1)
 
 
 class Attenuator(ConstantSBlock):

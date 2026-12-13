@@ -31,9 +31,12 @@ function nport(ports, label) {
   return {body: [R(-18, y0, 36, h)], ports: P, text: label ? {s: label, x: 0, y: 0} : null, h};
 }
 
+// AC port number tag ("P1") of source / termination blocks
+const portTag = (p, x, y) => p.port !== null && p.port !== undefined && p.port !== "" ? {s: "P" + p.port, x, y, small: true} : null;
+
 // Built-in symbols, functions of the block parameters (defaults merged in).
 const BUILTIN = {
-  source: () => ({body: [C(16), W(0, 0)], ports: {out: [[30, 0], [16, 0]]}}),
+  source: p => ({body: [C(16), W(0, 0)], ports: {out: [[30, 0], [16, 0]]}, text: portTag(p, 0, -23)}),
   amplifier: () => ({body: ["M-18,-18 L20,0 L-18,18 Z"], ports: {in: [[-30, 0], [-18, 0]], out: [[30, 0], [20, 0]]}}),
   bb_gain: () => ({body: ["M-14,-14 L16,0 L-14,14 Z"], ports: {in: [[-30, 0], [-14, 0]], out: [[30, 0], [16, 0]]}}),
   mixer: p => ({
@@ -52,13 +55,19 @@ const BUILTIN = {
   bandpass: () => ({body: filter("bandpass"), ports: LR}),
   if_filter: p => ({body: filter(p.kind || "lowpass"), ports: LR}),
   attenuator: () => ({body: [R(-18, -12, 36, 24), "M-13,0 L-9,-5 L-4,5 L0,-5 L4,5 L9,-5 L13,0"], ports: LR}),
-  termination: () => ({
+  termination: p => ({
     body: ["M-14,0 L-11,-5 L-6,5 L-1,-5 L4,5 L6,0 L12,0 L12,10", "M4,10 L20,10 M7,14 L17,14 M10,18 L14,18"],
-    ports: {p: [[-30, 0], [-14, 0]]}}),
+    ports: {p: [[-30, 0], [-14, 0]]}, text: portTag(p, 3, -13)}),
   mismatch: () => ({body: [R(-14, -14, 28, 28)], ports: {p1: [[-30, 0], [-14, 0]], p2: [[30, 0], [14, 0]]}, text: {s: "Γ", x: 0, y: 0}}),
   delay_line: () => ({
     body: ["M-14,-8 L14,-8 M-14,8 L14,8", "M-14,-8 a4,8 0 1 0 0,16 a4,8 0 1 0 0,-16", "M14,-8 a4,8 0 0 1 0,16"],
     ports: {in: [[-30, 0], [-18, 0]], out: [[30, 0], [18, 0]]}}),
+  // record point: thru line through a box with a "rec" dot; arrow shows the forward direction
+  record: p => ({
+    body: [R(-16, -13, 32, 26), "M-16,0 L-9,0 M9,0 L16,0", "M3,9 L9,9 M6,6 L9,9 L6,12"],
+    fill: [C(4.5)],
+    ports: {in: [[-30, 0], [-16, 0]], out: [[30, 0], [16, 0]]},
+    text: {s: "REC", x: 0, y: -21, small: true}}),
   radar_channel: () => ({
     body: ["M-14,12 L-14,-6 M-21,-14 L-14,-6 L-7,-14", "M14,12 L14,-6 M7,-14 L14,-6 L21,-14"],
     fill: ["M0,-25 L4,-21 L0,-17 L-4,-21 Z"], dashed: ["M-9,-14 L-5,-19 M9,-14 L5,-19"],
@@ -88,11 +97,33 @@ const eng = (v, u) => {
   for (const [f, s] of P) if (a >= f || f === 1e-15) return `${+(v / f).toPrecision(3)} ${s}${u}`;
 };
 const n1 = v => (v === null || v === undefined) ? "?" : +(+v).toPrecision(3);
+let Z0 = 50;  // reference impedance for the "matched" text (sim.z0), set by render()
+
+// impedance summary of source / termination: z_mode gamma | z | rlc_series | rlc_parallel | open | short
+const absent = v => v === null || v === undefined || v === "" || (typeof v === "string" && /inf/i.test(v)) || !isFinite(+v);
+const engN = v => eng(v, "").replace(" ", "");
+function zsum(p) {
+  const m = p.z_mode || "gamma";
+  if (m === "open" || m === "short") return m;
+  if (m === "z") {
+    const r = absent(p.r) ? 0 : +p.r, x = absent(p.x) ? 0 : +p.x;
+    return x ? `${engN(r)}${x < 0 ? "−" : "+"}j${engN(Math.abs(x))} Ω` : eng(r, "Ω");
+  }
+  if (m === "rlc_series" || m === "rlc_parallel") {
+    const par = m === "rlc_parallel", e = [];
+    if (!absent(p.r) && (par || +p.r !== 0)) e.push(eng(+p.r, "Ω"));
+    if (!absent(p.l)) e.push(eng(+p.l, "H"));
+    if (!absent(p.c)) e.push(eng(+p.c, "F"));
+    return e.length ? e.join(par ? "‖" : "+") : (par ? "open" : "short");
+  }
+  return +p.gamma_mag ? `Γ ${n1(p.gamma_mag)}∠${n1(p.gamma_phase_deg || 0)}°` : `${n1(Z0)} Ω`;
+}
 
 function summary(b, T) {
   const p = params(b, T);
   switch (b.type) {
-    case "source": return p.waveform === "off" ? "off" : `${n1(p.power_dbm)} dBm ${p.waveform}` + ((p.phase_noise || []).length ? " · PN" : "");
+    case "source": { const z = zsum(p);
+      return (p.waveform === "off" ? "off" : `${n1(p.power_dbm)} dBm ${p.waveform}` + ((p.phase_noise || []).length ? " · PN" : "")) + (z !== `${n1(Z0)} Ω` ? " · " + z : ""); }
     case "amplifier": return `G ${n1(p.gain_db)} dB` + (p.nf_db > 0 ? ` · NF ${n1(p.nf_db)}` : "") + (p.model !== "linear" ? ` · P1dB ${n1(p.p1db_out_dbm)}` : "");
     case "bb_gain": return `G ${n1(p.gain_db)} dB`;
     case "mixer": return `${p.iq ? "IQ" : "real"} · ${n1(p.conv_gain_db)} dB`;
@@ -101,11 +132,12 @@ function summary(b, T) {
     case "attenuator": return `${n1(p.loss_db)} dB`;
     case "delay_line": return `τ ${eng(p.tau, "s")}`;
     case "mismatch": return `|Γ| ${n1(p.gamma_mag)}`;
-    case "termination": return p.gamma_mag ? `|Γ| ${n1(p.gamma_mag)}` : "Z0";
+    case "termination": return zsum(p);
     case "splitter": return "3 dB";
     case "circulator": return `iso ${n1(p.isolation_db)} dB`;
     case "coupler": return `${n1(p.coupling_db)} dB`;
     case "radar_channel": { const n = (p.targets || []).length; return `${n} target${n === 1 ? "" : "s"}`; }
+    case "record": return (p.label ? p.label + " · " : "") + (p.quantity === "voltage" ? "V" : ({forward: "fwd", reverse: "rev", both: "fwd+rev"}[p.waves] || "fwd"));
     case "touchstone": return p.path ? String(p.path).split(/[\\/]/).pop() : `${p.n_ports_file || 2}-port`;
     default: return b.type;
   }
@@ -188,6 +220,7 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", 
 // opts: {types, portsOf, colors, width, fold, showPorts, showParams, selected}
 function render(net, o) {
   const B = net.blocks;
+  Z0 = +(net.sim && net.sim.z0) || 50;
   if (!B.length) return `<div style="padding:24px;color:var(--mute)">Add blocks to see the schematic.</div>`;
   const {pos, width, height} = layout(net, o.types, o.portsOf, o.width, o.fold);
   const used = new Set(net.connections.flat());
@@ -224,8 +257,9 @@ function render(net, o) {
     g += `</g>`;
     if (s.text) g += `<text x="${q.x + f * s.text.x}" y="${q.y + s.text.y}" text-anchor="middle" dominant-baseline="central" style="fill:${st};font-size:${s.text.small ? 9.5 : 14}px;font-weight:600">${esc(s.text.s)}</text>`;
     o.portsOf(b).forEach(pn => {
-      const pp = P[b.id + "." + pn], [x, y] = pp.xy, free = !used.has(b.id + "." + pn);
-      g += `<circle cx="${x}" cy="${y}" r="2.8" fill="var(--panel)" stroke="${free ? "var(--warn)" : st}" stroke-width="1.1"${free ? ' stroke-dasharray="1.5 1.2"' : ""}><title>${esc(b.id + "." + pn)}${free ? " (unconnected → Z0)" : ""}</title></circle>`;
+      const pp = P[b.id + "." + pn], [x, y] = pp.xy, sink = b.type === "record" && pn === "out",
+        free = !used.has(b.id + "." + pn) && !sink, open = sink && !used.has(b.id + "." + pn);
+      g += `<circle cx="${x}" cy="${y}" r="2.8" fill="var(--panel)" stroke="${free ? "var(--warn)" : st}" stroke-width="1.1"${free ? ' stroke-dasharray="1.5 1.2"' : ""}><title>${esc(b.id + "." + pn)}${free ? " (unconnected → Z0)" : open ? " (open: ends into matched Z0)" : ""}</title></circle>`;
       if (o.showPorts) {
         const [dx, dy] = pp.d;
         const tx = dx > 0 ? x + 5 : dx < 0 ? x - 5 : x + 5, ty = dy > 0 ? y + 4 : dy < 0 ? y - 5 : y - 5;
@@ -245,5 +279,5 @@ function render(net, o) {
   return svg + "</svg>";
 }
 
-window.RFSchem = {render, symbolFor, summary, BUILTIN};
+window.RFSchem = {render, symbolFor, summary, zsum, BUILTIN};
 })();

@@ -8,7 +8,7 @@
 <script src="/symbols.js"></script>
 <style>
 :root{--bg:#0f1216;--panel:#161b22;--panel2:#1c232c;--line:#2a333f;--text:#d7dee7;--mute:#8b97a6;
---acc:#4fb3ff;--ok:#5fd38d;--warn:#f0b85a;--err:#ff6b6b;--src:#4fb3ff;--lin:#9aa7ff;--nl:#ff9f5a;--bb:#5fd38d;--ch:#d78cff}
+--acc:#4fb3ff;--ok:#5fd38d;--warn:#f0b85a;--err:#ff6b6b;--src:#4fb3ff;--lin:#9aa7ff;--nl:#ff9f5a;--bb:#5fd38d;--ch:#d78cff;--rec:#ff6b8a}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:13px/1.4 "Inter",system-ui,-apple-system,Segoe UI,sans-serif}
 header{display:flex;gap:10px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--panel);position:sticky;top:0;z-index:5;flex-wrap:wrap}
@@ -64,6 +64,12 @@ h2:first-child{margin-top:0}
 .metric{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
 .metric b{display:block;font-size:15px}
 .metric span{color:var(--mute);font-size:11px}
+.dsbar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:12px 0 4px}
+.dsbar .lbl{color:var(--mute);font-size:11px;text-transform:uppercase;letter-spacing:1px;margin-right:4px}
+.dsbar button{padding:4px 10px;border-radius:14px;display:flex;gap:6px;align-items:center}
+.dsbar button.on{border-color:var(--acc);color:var(--acc);background:rgba(79,179,255,.08)}
+.dsinfo{color:var(--mute);font-size:12px;margin:2px 0 4px}
+.dsinfo code{color:var(--text)}
 .plot{background:var(--panel);border:1px solid var(--line);border-radius:8px;margin:10px 0;height:340px}
 #progress{height:4px;background:var(--panel2);border-radius:2px;overflow:hidden;width:160px}
 #progress div{height:100%;width:0;background:var(--acc);transition:width .2s}
@@ -116,20 +122,26 @@ details summary{cursor:pointer;color:var(--mute)}
     <div class="leg" id="legend"></div>
   </div>
   <div id="schem"></div>
+  <div class="dsbar" id="dsbar"></div>
+  <div class="dsinfo" id="dsinfo"></div>
   <div class="metrics" id="metrics"></div>
   <div id="plots"></div>
 </section>
 </main>
 <script>
 const $ = s => document.querySelector(s);
-const CAT_COLORS = {source:'var(--src)',linear:'var(--lin)',passive:'var(--lin)',nonlinear:'var(--nl)',baseband:'var(--bb)',channel:'var(--ch)',misc:'var(--mute)'};
+const CAT_COLORS = {source:'var(--src)',linear:'var(--lin)',passive:'var(--lin)',nonlinear:'var(--nl)',baseband:'var(--bb)',channel:'var(--ch)',probe:'var(--rec)',misc:'var(--mute)'};
 const SIM_FIELDS = [["h","float","s","time step"],["n_steps","int","","number of steps"],["K","int","","highest harmonic zone"],
   ["noise","bool","","thermal + device noise"],["seed","int","","RNG seed"]];
 const AC_FIELDS = [["f_start","float","Hz","sweep start"],["f_stop","float","Hz","sweep stop"],["n_points","int","","number of points"],
-  ["sweep","choice","",["lin","log"]],["noise","bool","","AC noise analysis (PSD, NF)"],["ports","list","","port blocks (source/termination ids) or unconnected blk.port"],
+  ["sweep","choice","",["lin","log"]],["noise","bool","","AC noise analysis (PSD, NF)"],["ports","list","","port blocks (source/termination ids) or unconnected blk.port; empty = all source/termination blocks with a 'port' number, in port order"],
   ["nf_ports","list","","NF input, output (default: first, last port)"],["freqs","list","Hz","explicit frequencies (replace f_start/f_stop/n_points)"],["temperature","float","K","global noise temperature"],["z0","float","Ω","reference impedance"]];
 const META_FIELDS = [["analysis","choice","",["","range_fft","aclr"]],["output","str","","output port (range FFT)"],
-  ["probes","list","","ports to plot, comma separated"],["max_range","float","m",""],["channel_bw","float","Hz",""],["skip_frac","float","","discard start-up fraction"]];
+  ["probes","list","","ports to plot, comma separated"],["max_range","float","m",""],["channel_bw","float","Hz",""],["skip_frac","float","","discard start-up fraction"],["default_dataset","str","","result data set shown first (record id)"]];
+// param visibility: block type → param → [controlling param, values for which it is shown]
+const Z_VIS={gamma_mag:["z_mode",["gamma"]],gamma_phase_deg:["z_mode",["gamma"]],r:["z_mode",["z","rlc_series","rlc_parallel"]],
+  x:["z_mode",["z"]],l:["z_mode",["rlc_series","rlc_parallel"]],c:["z_mode",["rlc_series","rlc_parallel"]]};
+const PARAM_VIS={termination:Z_VIS,source:Z_VIS};
 let CAT = null, TYPES = {}, NET = null, openCards = new Set();
 
 function blank(){return {name:"untitled",sim:{h:1e-9,n_steps:2000,K:1,noise:false,seed:1},
@@ -137,7 +149,7 @@ function blank(){return {name:"untitled",sim:{h:1e-9,n_steps:2000,K:1,noise:fals
 
 function fmt(v){ if(v===null||v===undefined) return ""; if(typeof v==="number"){ if(v!==0&&(Math.abs(v)>=1e5||Math.abs(v)<1e-3)) return v.toExponential().replace("e+","e"); return String(v);} if(typeof v==="object") return JSON.stringify(v); return String(v);}
 function parse(type,s){ if(type==="bool") return !!s; if(s===""||s===null) return null;
-  if(type==="float"){const v=Number(s); return isNaN(v)?null:v;} if(type==="int"){const v=parseInt(s); return isNaN(v)?null:v;}
+  if(type==="float"){ if(/^\s*[+-]?inf(inity)?\s*$/i.test(s)) return s.trim().startsWith("-")?"-inf":"inf"; const v=Number(s); return isNaN(v)?null:v;} if(type==="int"){const v=parseInt(s); return isNaN(v)?null:v;}
   if(type==="json"){try{return JSON.parse(s)}catch(e){return s}} if(type==="list") return s.split(",").map(x=>x.trim()).filter(Boolean); return s;}
 
 function input(type, value, onchange, choices){
@@ -150,8 +162,14 @@ function input(type, value, onchange, choices){
 function gridRow(grid,label,el,unit,help){
   const l=document.createElement("label"); l.textContent=label; grid.appendChild(l); grid.appendChild(el);
   const u=document.createElement("span"); u.className="unit"; u.textContent=unit||""; grid.appendChild(u);
-  if(help){const h=document.createElement("div"); h.className="help"; h.textContent=help; grid.appendChild(h);}
+  const nodes=[l,el,u]; if(help){const h=document.createElement("div"); h.className="help"; h.textContent=help; grid.appendChild(h); nodes.push(h);}
+  return nodes;
 }
+// hide parameter rows that do not apply (PARAM_VIS), live on change of the controlling param
+function applyVis(b,rows){ const vis=PARAM_VIS[b.type]; if(!vis) return; const t=TYPES[b.type];
+  const val=k=>(k in b.params)?b.params[k]:(t.params.find(p=>p.name===k)||{}).default;
+  Object.entries(vis).forEach(([k,[ctl,vals]])=>{ if(!rows[k]||!t.params.some(p=>p.name===ctl)) return;
+    const on=vals.includes(val(ctl)??t.params.find(p=>p.name===ctl).choices?.[0]); rows[k].forEach(n=>n.style.display=on?"":"none"); }); }
 
 function portsOf(b){ const t=TYPES[b.type]; if(!t) return []; if(b.type==="touchstone"){const n=b.params.n_ports_file||2; return [...Array(n).keys()].map(i=>"p"+(i+1));} return t.ports;}
 function allPorts(){ return NET.blocks.flatMap(b=>portsOf(b).map(p=>b.id+"."+p)); }
@@ -190,12 +208,12 @@ function render(){
     c.appendChild(head);
     const body=document.createElement("div"); body.className="body";
     if(t){ const desc=document.createElement("div"); desc.className="help"; desc.textContent=t.description; body.appendChild(desc);
-      const g=document.createElement("div"); g.className="grid";
+      const g=document.createElement("div"), rows={}; g.className="grid";
       t.params.forEach(p=>{ const val = (p.name in b.params) ? b.params[p.name] : p.default;
         const choices = p.choices || (p.name.endsWith("frame")||p.name==="frame" ? NET.frames.map(f=>f.name).concat(["bb"]) : null);
-        const el=input(choices&&p.type==="str"?"choice":p.type,val,v=>{b.params[p.name]=v; sync(p.name.includes("frame")||p.name==="n_ports_file")},choices);
-        gridRow(g,p.name,el,p.unit,p.help);});
-      body.appendChild(g);}
+        const el=input(choices&&p.type==="str"?"choice":p.type,val,v=>{b.params[p.name]=v; applyVis(b,rows); sync(p.name.includes("frame")||p.name==="n_ports_file")},choices);
+        rows[p.name]=gridRow(g,p.name,el,p.unit,p.help);});
+      applyVis(b,rows); body.appendChild(g);}
     c.appendChild(body); bl.appendChild(c);
   });
   // add-type select
@@ -224,8 +242,8 @@ function drawSchematic(){
     fold:$("#optFold").checked,showPorts:$("#optPorts").checked,showParams:$("#optParams").checked,selected:SEL});
   el.querySelectorAll(".blk").forEach(g=>g.onclick=()=>focusBlock(g.dataset.id));
 }
-function focusBlock(id){ SEL=id; openCards.add(id); render(); const el=$("#card-"+id); if(el){el.classList.add("hl"); el.scrollIntoView({behavior:"smooth",block:"center"}); setTimeout(()=>el.classList.remove("hl"),1500);} }
-function drawLegend(){ const names={source:"source",passive:"passive / linear",nonlinear:"nonlinear",baseband:"baseband",channel:"channel"};
+function focusBlock(id){ if(RES&&(RES.datasets||[]).some(d=>d.id===id)) selectDataset(id); SEL=id; openCards.add(id); render(); const el=$("#card-"+id); if(el){el.classList.add("hl"); el.scrollIntoView({behavior:"smooth",block:"center"}); setTimeout(()=>el.classList.remove("hl"),1500);} }
+function drawLegend(){ const names={source:"source",passive:"passive / linear",nonlinear:"nonlinear",baseband:"baseband",channel:"channel",probe:"record"};
   $("#legend").innerHTML=Object.entries(names).map(([k,v])=>`<span><i class="dot" style="background:${CAT_COLORS[k]}"></i>${v}</span>`).join(""); }
 ["#optFold","#optPorts","#optParams"].forEach(s=>$(s).onchange=drawSchematic);
 let rsT=null; window.addEventListener("resize",()=>{clearTimeout(rsT); rsT=setTimeout(drawSchematic,150)});
@@ -264,21 +282,43 @@ function plot(div,p){ if(p.kind==="smith") return smith(div,p); const traces=p.t
   const L=JSON.parse(JSON.stringify(LAYOUT)); L.title={text:p.title,font:{size:13}}; L.xaxis.title={text:p.xlabel}; L.yaxis.title={text:p.ylabel};
   if(p.ylim) L.yaxis.range=p.ylim; Plotly.newPlot(div,traces,L,{responsive:true,displaylogo:false}); }
 
+let RES=null, DS=null;
 function showResult(res){
+  RES=res; const sets=res.datasets||[{id:"__probes__",label:"Probes",kind:"probes",plots:res.plots,metrics:res.metrics}];
+  if(!sets.some(d=>d.id===DS)) DS=res.default_dataset||sets[0].id;
+  const bar=$("#dsbar"); bar.innerHTML=sets.length>1?'<span class="lbl">Data</span>':"";
+  if(sets.length>1) sets.forEach(d=>{ const btn=document.createElement("button"); btn.className="ghost"+(d.id===DS?" on":""); btn.dataset.id=d.id;
+    btn.innerHTML=`<i class="dot" style="background:${d.kind==="record"?"var(--rec)":"var(--mute)"}"></i>${esc(d.label)}`;
+    btn.title=d.kind==="record"?`record block ${d.id}`:(d.ports||[]).join(", "); btn.onclick=()=>selectDataset(d.id); bar.appendChild(btn); });
+  renderDataset();
+}
+function selectDataset(id){ DS=id; document.querySelectorAll("#dsbar button").forEach(b=>b.classList.toggle("on",b.dataset.id===id)); if(RES) renderDataset(); }
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+function renderDataset(){
+  const res=RES, sets=res.datasets||[{id:"__probes__",kind:"probes",plots:res.plots,metrics:res.metrics}];
+  const ds=sets.find(d=>d.id===DS)||sets[0];
   const s=res.summary; const m=$("#metrics");
+  const info=$("#dsinfo");
+  if(ds.kind==="record"){ const i=ds.info||{}, pt=i.ports||{};
+    const term=pt.out?`out → <code>${esc(pt.out)}</code> (thru)`:"out open (ends into matched Z0)";
+    const what=i.quantity==="voltage"?`node voltage (Z0 = ${i.z0} Ω)`:`waves ${esc(i.waves)}`;
+    info.innerHTML=`record <code>${esc(ds.id)}</code> · frame <code>${esc(i.frame)}</code> · <code>${esc(pt.in||"open")}</code> → in · ${term} · ${what} · analysis ${esc(i.analysis)}`; }
+  else if(s.mode==="ac"&&(s.port_refs||[]).length) info.innerHTML="ports (each S/Γ referred to its own Z): "+s.port_refs.map((r,k)=>`${k+1}: <code>${esc(r.name)}</code> ${esc(r.label)}`).join(" · ");
+  else info.innerHTML=ds.ports?`ports <code>${ds.ports.map(esc).join("</code>, <code>")}</code>`:"";
   const items = s.mode==="ac"
-    ? [["mode","AC small-signal"],["runtime",s.runtime_s+" s"],["points",s.points],["ports",(s.ports||[]).join(", ")]]
+    ? [["mode","AC small-signal"],["runtime",s.runtime_s+" s"],["points",s.points],["ports",s.port_refs?s.port_refs.map(r=>`${esc(r.name)} (${esc(r.label)})`).join(", "):(s.ports||[]).join(", ")]]
     : [["runtime",s.runtime_s+" s"],["steps",s.steps],["zones",s.zones],["ports",s.ports],["Newton its (mean/max)",`${s.newton_mean_its.toFixed(2)} / ${s.newton_max_its}`]];
   document.querySelectorAll("#msgs .runwarn").forEach(e=>e.remove());
   if(s.mode==="ac") (s.warnings||[]).filter(w=>!/unconnected/.test(w)).forEach(w=>{const d=document.createElement("div"); d.className="msg warn runwarn"; d.textContent=w; $("#msgs").appendChild(d);});
-  const met=res.metrics||{};
-  if(met.peaks) met.peaks.forEach((p,i)=>items.push([`peak ${i+1}`,`${p.range_m} m · ${p.dBm} dBm`]));
+  const met=ds.metrics||{};
+  if(met.peaks) met.peaks.forEach((p,i)=>{ const u="dBV" in p?"dBV":"dBm"; items.push([`peak ${i+1}`,`${p.range_m} m · ${p[u]} ${u}`]); });
   Object.entries(met).forEach(([k,v])=>{ if(k!=="peaks"&&typeof v==="object") Object.entries(v).forEach(([kk,vv])=>items.push([`${k} ${kk}`,typeof vv==="number"?vv.toFixed(2):vv])) });
-  m.innerHTML=items.map(([k,v])=>`<div class="metric"><b>${v}</b><span>${k}</span></div>`).join("");
+  m.innerHTML=items.map(([k,v])=>`<div class="metric"><b>${v}</b><span>${esc(k)}</span></div>`).join("");
   const pl=$("#plots"); pl.innerHTML="";
-  res.plots.forEach(p=>{ if(!p.traces.length) return; const d=document.createElement("div"); d.className="plot"; if(p.kind==="smith") d.style.height="440px"; pl.appendChild(d);
+  ds.plots.forEach(p=>{ if(!p.traces.length) return; const d=document.createElement("div"); d.className="plot"; if(p.kind==="smith") d.style.height="440px"; pl.appendChild(d);
     if(/Range|spectra/.test(p.title)){ const ymax=Math.max(...p.traces.flatMap(t=>t.y.filter(Number.isFinite))); p.ylim=[ymax-120,ymax+5]; }
     plot(d,p); });
+  if(ds.kind==="record") return;
   Object.entries(res.amplifiers||{}).forEach(([name,c])=>{ const d=document.createElement("div"); d.className="plot"; pl.appendChild(d);
     const L=JSON.parse(JSON.stringify(LAYOUT)); L.title={text:`${name}: AM-AM / AM-PM (static, zone 1)`,font:{size:13}}; L.xaxis.title={text:"P_in [dBm]"}; L.yaxis.title={text:"P_out [dBm]"};
     const pm=Math.max(1,...c.phase_deg.map(Math.abs))*1.1;
@@ -288,7 +328,8 @@ function showResult(res){
 
 // ------------------------------------------------------------ wiring
 $("#btnRun").onclick=run;
-$("#btnNew").onclick=()=>{NET=blank(); render(); $("#plots").innerHTML=""; $("#metrics").innerHTML="";};
+function clearResults(){ RES=null; ["#plots","#metrics","#dsbar","#dsinfo"].forEach(s=>$(s).innerHTML=""); }
+$("#btnNew").onclick=()=>{NET=blank(); render(); clearResults();};
 $("#btnSave").onclick=()=>{const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([JSON.stringify(NET,null,2)],{type:"application/json"})); a.download=(NET.name||"netlist").replace(/[^\w\-]+/g,"_")+".json"; a.click();};
 $("#btnOpen").onclick=()=>$("#fileIn").click();
 $("#fileIn").onchange=async e=>{const f=e.target.files[0]; if(!f) return; NET=JSON.parse(await f.text()); render();};
@@ -298,7 +339,7 @@ $("#btnAddFrame").onclick=()=>{NET.frames.push({name:"f"+NET.frames.length,kind:
 $("#btnAdd").onclick=()=>{const type=$("#addType").value; let id=$("#addId").value.trim()||type; let k=1, base=id; while(NET.blocks.some(b=>b.id===id)) id=base+(++k);
   NET.blocks.push({id,type,params:{}}); openCards.add(id); $("#addId").value=""; sync(true)};
 $("#btnConn").onclick=()=>{const a=$("#c1").value,b=$("#c2").value; if(a&&b&&a!==b){NET.connections.push([a,b]); sync(true)}};
-$("#exSel").onchange=e=>{const ex=EXAMPLES.find(x=>x.file===e.target.value); if(ex){NET=JSON.parse(JSON.stringify(ex.netlist)); openCards.clear(); render(); $("#plots").innerHTML=""; $("#metrics").innerHTML="";}};
+$("#exSel").onchange=e=>{const ex=EXAMPLES.find(x=>x.file===e.target.value); if(ex){NET=JSON.parse(JSON.stringify(ex.netlist)); openCards.clear(); render(); clearResults(); DS=null;}};
 let EXAMPLES=[];
 (async()=>{ CAT=await api("/api/catalog"); CAT.blocks.forEach(b=>TYPES[b.type]=b);
   EXAMPLES=await api("/api/examples"); EXAMPLES.forEach(x=>{const o=document.createElement("option"); o.value=x.file; o.textContent=x.name; $("#exSel").appendChild(o)});

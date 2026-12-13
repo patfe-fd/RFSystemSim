@@ -1,0 +1,111 @@
+{
+  "name": "AC: 75 \u03a9 system \u2014 LNA chain with 75 \u03a9 numbered ports",
+  "sim": {
+    "mode": "ac",
+    "f_start": 300000000.0,
+    "f_stop": 1000000000.0,
+    "n_points": 401,
+    "sweep": "lin",
+    "noise": true
+  },
+  "frames": [
+    {
+      "name": "main",
+      "kind": "fixed",
+      "f0": 630000000.0
+    }
+  ],
+  "blocks": [
+    {
+      "id": "src",
+      "type": "source",
+      "params": {
+        "z_mode": "z",
+        "r": 75.0,
+        "x": 0.0,
+        "port": 1
+      }
+    },
+    {
+      "id": "xin",
+      "type": "mismatch",
+      "params": {
+        "gamma_mag": 0.2
+      }
+    },
+    {
+      "id": "lna",
+      "type": "amplifier",
+      "params": {
+        "gain_db": 18,
+        "nf_db": 2.5,
+        "model": "linear",
+        "s11_db": -12,
+        "s22_db": -15,
+        "s12_db": -35
+      }
+    },
+    {
+      "id": "bpf",
+      "type": "bandpass",
+      "params": {
+        "f_center": 630000000.0,
+        "bandwidth": 320000000.0,
+        "order": 3
+      }
+    },
+    {
+      "id": "att",
+      "type": "attenuator",
+      "params": {
+        "loss_db": 3
+      }
+    },
+    {
+      "id": "xout",
+      "type": "mismatch",
+      "params": {
+        "gamma_mag": 0.2
+      }
+    },
+    {
+      "id": "load",
+      "type": "termination",
+      "params": {
+        "z_mode": "z",
+        "r": 75.0,
+        "x": 0.0,
+        "port": 2
+      }
+    }
+  ],
+  "connections": [
+    [
+      "src.out",
+      "xin.p1"
+    ],
+    [
+      "xin.p2",
+      "lna.in"
+    ],
+    [
+      "lna.out",
+      "bpf.in"
+    ],
+    [
+      "bpf.out",
+      "att.in"
+    ],
+    [
+      "att.out",
+      "xout.p2"
+    ],
+    [
+      "xout.p1",
+      "load.p"
+    ]
+  ],
+  "meta": {
+    "description": "75 \u03a9 receiver chain at 630 MHz (UHF): 75 \u03a9 source (port 1) \u2192 ideal 75:50 \u03a9 transformer \u2192 50 \u03a9 LNA (18 dB, NF 2.5 dB, S11 \u221212 dB, S22 \u221215 dB, S12 \u221235 dB) \u2192 3rd-order bandpass \u2192 3 dB pad \u2192 50:75 \u03a9 transformer \u2192 75 \u03a9 load (port 2). The transformers are lossless 'mismatch' blocks with \u0393 = 0.2 = (75 \u2212 50)/(75 + 50) seen from the 75 \u03a9 side. The ports are numbered on the source/termination blocks (no sim.ports); both use z_mode 'z' with r = 75 \u03a9, so the S-parameters are referred to 75 \u03a9 at both ports (power waves): at 630 MHz S11 = \u221212 dB (the LNA input), S22 = \u221221 dB (LNA S22 seen through the pad twice), S21 = 15 dB, S12 = \u221238 dB. res.s_z0 holds the same network referred to 50 \u03a9, where the transformers appear as mismatch (S11 \u2248 \u22127.6 dB, S22 \u2248 \u221211.3 dB, S21 \u2248 14.1 dB). The NF uses the actual 75 \u03a9 source impedance at T0 and is \u2248 2.54 dB in band (Friis); outside the passband the filter loss after the LNA raises it."
+  }
+}

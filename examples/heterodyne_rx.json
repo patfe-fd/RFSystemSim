@@ -11,10 +11,13 @@
     {"id": "lo", "type": "source", "params": {"frame": "lo", "power_dbm": 5, "phase_noise": [[1e4,-80],[1e6,-100],[1e7,-120]]}},
     {"id": "mix", "type": "mixer", "params": {"rf_frame": "rf", "lo_frame": "lo", "if_frame": "if", "conv_gain_db": -7, "lo_rf_leak_db": -30}},
     {"id": "ifbpf", "type": "bandpass", "params": {"frame": "if", "f_center": 1e9, "bandwidth": 100e6, "order": 2}},
-    {"id": "ifamp", "type": "amplifier", "params": {"frame": "if", "gain_db": 30, "model": "tanh", "p1db_out_dbm": 10, "nf_db": 6}}
+    {"id": "ifamp", "type": "amplifier", "params": {"frame": "if", "gain_db": 30, "model": "tanh", "p1db_out_dbm": 10, "nf_db": 6}},
+    {"id": "adc", "type": "record", "params": {"frame": "if", "label": "IF ADC input (1 kΩ ‖ 2 pF)", "quantity": "voltage"}},
+    {"id": "adc_in", "type": "termination", "params": {"frame": "if", "z_mode": "rlc_parallel", "r": 1000.0, "c": 2e-12}}
   ],
   "connections": [["ant.out", "lna.in"], ["lna.out", "bpf.in"], ["bpf.out", "mix.rf"], ["lo.out", "mix.lo"],
-                  ["mix.if", "ifbpf.in"], ["ifbpf.out", "ifamp.in"]],
-  "meta": {"description": "Each node lives in its own carrier frame; the mixer maps RF×LO* into the IF frame. Noise (LNA NF, IF amp NF) and LO phase noise included.",
+                  ["mix.if", "ifbpf.in"], ["ifbpf.out", "ifamp.in"], ["ifamp.out", "adc.in"],
+                  ["adc.out", "adc_in.p"]],
+  "meta": {"description": "Each node lives in its own carrier frame; the mixer maps RF×LO* into the IF frame. Noise (LNA NF, IF amp NF) and LO phase noise included. The IF amplifier drives an IF-sampling ADC input: record block 'adc' (pure thru, node voltage in dBV) in front of termination 'adc_in', modelled as a realistic ADC input R = 1 kΩ ‖ C = 2 pF (rlc_parallel) instead of an ideal open. At the 1 GHz IF the 2 pF dominate (Z ≈ 6.3 − j79 Ω, |Γ| ≈ 0.93), so the node still sees a strong standing wave with the IF amp's S22; the resistive part makes the load slightly lossy and adds its thermal noise k T (1 − |Γ|²).",
            "probes": ["ifamp.out", "lna.in", "mix.if"], "plot": "spectrum"}
 }

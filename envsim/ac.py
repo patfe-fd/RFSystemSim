@@ -38,7 +38,8 @@ AC_SIM_SCHEMA = [
     {"name": "freqs", "type": "list", "unit": "Hz", "help": "explicit frequencies (replaces f_start/f_stop/n_points)"},
     {"name": "noise", "type": "bool", "default": False, "help": "AC noise analysis (PSD, NF)"},
     {"name": "ports", "type": "list",
-     "help": "external ports: ids of one-port source/termination blocks or unconnected 'blk.port'"},
+     "help": "external ports: ids of one-port source/termination blocks or unconnected 'blk.port' "
+             "(empty: source/termination blocks with a 'port' number, in port order; else all of them)"},
     {"name": "nf_ports", "type": "list", "help": "[input, output] for nf_db (default: first, last port)"},
     {"name": "temperature", "type": "float", "default": T0, "unit": "K"},
     {"name": "z0", "type": "float", "default": 50.0, "unit": "Ω", "help": "reference impedance of the S-parameters"},
@@ -120,6 +121,30 @@ def _solve(A, B):
     return np.linalg.solve(A, B)
 
 
+PORT_BLOCK_TYPES = ("source", "termination")
+
+
+def renormalize_power_waves(S, z_old, z_new):
+    """Renormalise S (F, P, P) from real reference impedances z_old (F, P) to complex
+    reference impedances z_new (F, P) with the power-wave definition (Kurokawa):
+
+        a = (V + Z I) / (2 sqrt(Re Z)),   b = (V - Z* I) / (2 sqrt(Re Z))
+
+    With b = S a in the old reference:  a' = F P a,  b' = F Q a, where
+        P = diag(z_old + z_new) + diag(z_old - z_new) S
+        Q = diag(z_old - z_new*) + diag(z_old + z_new*) S
+    (z_old real), so S' = F Q P^-1 F^-1 with F = diag(1 / sqrt(Re z_new)) (common factors cancel).
+    Needs Re z_new > 0 and finite z_new."""
+    S = np.asarray(S, complex)
+    zo = np.asarray(z_old, complex)
+    zn = np.asarray(z_new, complex)
+    Pm = np.eye(S.shape[-1]) * (zo + zn)[..., None, :] + (zo - zn)[..., :, None] * S
+    Qm = np.eye(S.shape[-1]) * (zo - zn.conj())[..., None, :] + (zo + zn.conj())[..., :, None] * S
+    X = np.swapaxes(np.linalg.solve(np.swapaxes(Pm, -1, -2), np.swapaxes(Qm, -1, -2)), -1, -2)   # Q P^-1
+    sq = np.sqrt(zn.real / zo.real)
+    return X * (1.0 / sq)[..., :, None] * sq[..., None, :]
+
+
 # ---------------------------------------------------------------- analysis
 class ACAnalysis:
     def __init__(self, circuit: Circuit, config: ACConfig):
@@ -136,7 +161,9 @@ class ACAnalysis:
         self.f = cfg.frequencies()
         self.ctx = ACContext(frames=self.c.frames, temperature=float(cfg.temperature), z0=float(cfg.z0), f=self.f)
         self.blocks = list(self.c.blocks.values())
+        used = {p for c in self.c.connections for p in c}
         for b in self.blocks:
+            b.connected = {port for port in b.ports if f"{b.name}.{port}" in used}
             b.ac_setup(self.ctx)
         self.ctx.warnings = self.warnings
         off = 0
@@ -170,11 +197,28 @@ class ACAnalysis:
         self._resolve_ports()
 
     def _resolve_ports(self):
+        """Port order: explicit sim.ports > numbered source/termination blocks (port order) >
+        all one-port source/termination blocks (legacy default)."""
         names = self.cfg.ports
+        numbered = [b for b in self.blocks if b.TYPE in PORT_BLOCK_TYPES and b.p.get("port") is not None]
+        if names:
+            if numbered:
+                self.warnings.append("sim.ports given: the 'port' numbers of " +
+                                     ", ".join(f"'{b.name}'" for b in numbered) + " are ignored")
+        elif numbered:
+            by_num = {}
+            for b in numbered:
+                by_num.setdefault(int(b.p["port"]), []).append(b.name)
+            dup = {n: v for n, v in by_num.items() if len(v) > 1}
+            if dup:
+                raise ValueError("duplicate AC port number(s): " +
+                                 "; ".join(f"port {n} on blocks {', '.join(repr(x) for x in v)}" for n, v in sorted(dup.items())))
+            names = [by_num[n][0] for n in sorted(by_num)]
+        else:
+            names = [b.name for b in self.blocks if b.TYPE in PORT_BLOCK_TYPES and b.n_ports == 1]
         if not names:
-            names = [b.name for b in self.blocks if b.TYPE in ("source", "termination") and b.n_ports == 1]
-        if not names:
-            raise ValueError("AC analysis needs 'ports' (one-port source/termination block ids or unconnected 'blk.port')")
+            raise ValueError("AC analysis needs ports: set 'port' numbers on source/termination blocks, "
+                             "or list one-port source/termination block ids or unconnected 'blk.port' in sim.ports")
         self.ports = []
         for nm in names:
             if "." in nm:
@@ -190,19 +234,52 @@ class ACAnalysis:
                     raise ValueError(f"AC port '{nm}': unknown block id")
                 b = self.c.blocks[nm]
                 if b.n_ports != 1:
+                    hint = (" (a record block is a pure thru: connect a 'termination' block to record.out and "
+                            "use that as the port)" if b.TYPE == "record" else "")
                     raise ValueError(f"AC port '{nm}': block type '{b.TYPE}' is not a one-port "
-                                     f"(use a source/termination block or an unconnected 'blk.port')")
+                                     f"(use a source/termination block or an unconnected 'blk.port'){hint}")
                 x = self.slices[nm].start
                 if self.partner[x] < 0:
                     raise ValueError(f"AC port block '{nm}' is not connected to the network")
                 self.ports.append({"name": nm, "block": nm, "x": x, "q": int(self.partner[x])})
         if len({p["name"] for p in self.ports}) != len(self.ports):
             raise ValueError("duplicate AC port")
+        self._port_impedances()
+
+    def _port_impedances(self):
+        """Reference impedance Z_p(f) of every port: the port block's own impedance; legacy
+        'gamma'-mode blocks and dangling 'blk.port' ports are referred to the common Z0."""
+        z0, F = self.ctx.z0, self.f.size
+        Zp = np.full((F, len(self.ports)), z0, complex)
+        self.port_labels = []
+        for i, p in enumerate(self.ports):
+            b = self.c.blocks[p["block"]] if p["block"] else None
+            imp = getattr(b, "imp", None)
+            if imp is None or imp.mode == "gamma":
+                g = 0 if imp is None else imp.g0
+                self.port_labels.append(f"Z0 = {z0:g} Ω" + (" (Γ port)" if g != 0 else ""))
+                continue
+            if imp.mode in ("open", "short"):
+                raise ValueError(f"AC port '{p['name']}': an {imp.mode} ({'Z = ∞' if imp.mode == 'open' else 'Z = 0'}) "
+                                 f"cannot be an S-parameter reference impedance")
+            bb = self.ctx.frame(b.p["frame"]).is_baseband
+            z = imp.z(np.zeros(F) if bb else self.f, z0)
+            bad = ~np.isfinite(z) | (z.real <= 0)
+            if bad.any():
+                fb = self.f[bad]
+                raise ValueError(f"AC port '{p['name']}' ({b.TYPE} '{b.name}', {imp.summary()}): reference impedance "
+                                 f"needs finite Z with Re Z > 0 (power waves); violated at {fb.size} frequencies, "
+                                 f"e.g. {fb[0]:.6g} Hz (Z = {z[bad][0]:.4g} Ω)")
+            Zp[:, i] = z
+            self.port_labels.append(imp.summary())
+        self.z_ports = Zp
 
     # -------------------------------------------------------------- network S-parameters
     def _network_s(self):
-        """Network S-parameters referred to Z0 at the designated ports: the port blocks stay in
-        place with S = 0 (matched Z0 reference ports, their own Γ does not enter).  Port j is
+        """Network S-parameters at the designated ports, referred to each port's own impedance:
+        first computed in the common Z0 with the port blocks in place with S = 0 (matched Z0
+        reference ports, their own Γ does not enter), then renormalised (power waves, Kurokawa)
+        to Z_p(f) (``z_ports``; Z0 for 'gamma'-mode blocks and dangling ports).  Port j is
         driven by a unit wave emitted by its port block (or injected into a dangling port);
         S_ij is the wave delivered to port i (incident on its port block / leaving the dangling port)."""
         M, P = self.M, len(self.ports)
@@ -223,6 +300,9 @@ class ACAnalysis:
                 out[:, i, :] = A[:, p["x"], :]
             else:
                 out[:, i, :] = np.einsum("fm,fmp->fp", S0[:, p["q"], :], A)
+        self.s_z0 = out
+        if np.any(self.z_ports != self.ctx.z0):          # per-port references: power-wave renormalisation
+            out = renormalize_power_waves(out, np.full(self.z_ports.shape, self.ctx.z0), self.z_ports)
         return out
 
     # -------------------------------------------------------------- actual circuit
@@ -338,6 +418,9 @@ class ACResult:
         self.nf_db = nf_db
         self.nf_ports = nf_ports
         self.z0 = analysis.cfg.z0
+        self.z_ports = analysis.z_ports                 # (F, P) reference impedance of each port [Ω]
+        self.s_z0 = analysis.s_z0                       # (F, P, P) the same network referred to Z0 everywhere
+        self.port_labels = list(analysis.port_labels)
         self.runtime = runtime
         self.warnings = analysis.warnings
 
@@ -359,14 +442,16 @@ class ACResult:
 
     def to_network(self, name=None):
         import skrf as rf
-        net = rf.Network(frequency=rf.Frequency.from_f(self.frequency, unit="hz"), s=self.s, z0=self.z0,
-                         name=name or self.analysis.c.name)
+        net = rf.Network(frequency=rf.Frequency.from_f(self.frequency, unit="hz"), s=self.s, z0=self.z_ports,
+                         s_def="power", name=name or self.analysis.c.name)
         net.port_names = list(self.ports)
         return net
 
     def summary(self):
         return {"mode": "ac", "runtime_s": round(self.runtime, 4), "points": int(self.frequency.size),
-                "ports": self.ports, "blocks": len(self.analysis.blocks),
+                "ports": self.ports,
+                "port_refs": [{"name": n, "label": l} for n, l in zip(self.ports, self.port_labels)],
+                "blocks": len(self.analysis.blocks),
                 "noise": self.noise_psd is not None, "nf_ports": self.nf_ports, "warnings": self.warnings}
 
     def to_dict(self):
@@ -392,7 +477,7 @@ def analyze_ac(res: ACResult, max_points=2001):
             ph.append({"name": lab, "x": fx, "y": np.rad2deg(np.angle(sij)).tolist()})
         smith.append({"name": f"S{i + 1}{i + 1} ({res.ports[i]})", "x": res.s[::step, i, i].real.tolist(),
                       "y": res.s[::step, i, i].imag.tolist(), "f_ghz": fx})
-    ports_txt = ", ".join(f"{k + 1}={n}" for k, n in enumerate(res.ports))
+    ports_txt = ", ".join(f"{k + 1}={n} [{l}]" for k, (n, l) in enumerate(zip(res.ports, res.port_labels)))
     plots = [{"title": f"|S_ij| (ports {ports_txt})", "xlabel": "f [GHz]", "ylabel": "dB", "traces": mag},
              {"title": "Phase of S_ij", "xlabel": "f [GHz]", "ylabel": "deg", "traces": ph}]
     metrics = {}
@@ -409,7 +494,7 @@ def analyze_ac(res: ACResult, max_points=2001):
                       "traces": [{"name": n, "x": fx,
                                   "y": (10 * np.log10(np.maximum(res.noise_psd[::step, k], 1e-300)) + 30).tolist()}
                                  for k, n in enumerate(res.ports)]})
-    plots.append({"title": "Smith chart (S_ii)", "kind": "smith", "xlabel": "Re", "ylabel": "Im", "traces": smith})
+    plots.append({"title": "Smith chart (S_ii, each referred to its port's own Z)", "kind": "smith", "xlabel": "Re", "ylabel": "Im", "traces": smith})
     if P >= 2:
         s21 = _db20(res.s[:, -1, 0])
         metrics[f"S{P}1"] = {"max_db": float(s21.max()), "min_db": float(s21.min())}

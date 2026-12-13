@@ -7,7 +7,10 @@ from __future__ import annotations
 import json
 import numpy as np
 
+from dataclasses import replace
+
 from .base import Block, Param
+from .impedance import Impedance, impedance_params, IMPEDANCE_KEYS, Z0_DEFAULT
 
 
 def phase_noise(spec, n, h, rng):
@@ -52,9 +55,21 @@ def rrc_pulse(beta, sps, span=8):
 
 
 class SignalSource(Block):
+    """Generator with an internal impedance (same model as the termination block).
+
+    Power convention (as ADS): ``power_dbm`` is the *available* power, i.e. the power delivered
+    into a conjugate match of the source impedance.  With source reflection Γs the emitted wave
+    b_s therefore has |b_s|²/2 = P_avail (1 - |Γs|²)  (peak phasors), evaluated at the carrier
+    plus offset (zone 1; baseband frames: DC value).  The default (matched, Γs = 0) is unchanged.
+    An ideal open/short source (|Γs| = 1) has no defined available power -> error unless
+    waveform = off.
+
+    Thermal noise: k T (1 - |Γs|²) at the zone centre (white over the envelope band).
+    AC: the source is its impedance only (signal ignored); ``port`` marks a numbered AC port."""
     TYPE = "source"
     CATEGORY = "source"
-    DESCRIPTION = ("Generator with internal match Γs. Waveforms relative to the frame carrier: CW (offset), "
+    DESCRIPTION = ("Generator with internal impedance (Γ, R + jX, RLC, ...); power_dbm is the available power. "
+                   "Waveforms relative to the frame carrier: CW (offset), "
                    "two-tone, linear FM sweep, 16-QAM (RRC); optional phase noise from an SSB table.")
     PORTS = ["out"]
     PARAMS = [Param("waveform", "choice", "cw", choices=["cw", "two_tone", "sweep", "qam16", "off"]),
@@ -67,8 +82,19 @@ class SignalSource(Block):
               Param("rolloff", "float", 0.35, "", "RRC roll-off"),
               Param("ramp_up", "float", 0.0, "s", "raised-cosine turn-on time (reduces start transients)"),
               Param("phase_noise", "json", [], help="[[f_offset_Hz, dBc/Hz], ...]  e.g. [[1e4,-80],[1e6,-100],[1e7,-130]]"),
-              Param("gamma_mag", "float", 0.0, "", "|Γs| of generator"),
+              ] + impedance_params() + [
+              Param("port", "int", None, "", "AC port number (>= 1; empty = not a numbered port)", min=1),
               Param("temperature", "float", None, "K", "noise temperature of source impedance (empty = global)")]
+
+    def __init__(self, name, **params):
+        super().__init__(name, **params)
+        self.imp = Impedance(self.p, f"source '{name}'")
+        from .linear import check_port_number
+        check_port_number(self)
+        self._inner = None
+
+    def _gamma_at(self, f, baseband):
+        return self.imp.gamma_dc() if baseband else complex(self.imp.gamma(f))
 
     def setup(self, ctx):
         super().setup(ctx)
@@ -76,6 +102,16 @@ class SignalSource(Block):
         t = ctx.t
         A = np.sqrt(2 * 10 ** ((self.p["power_dbm"] - 30) / 10))
         wf = self.p["waveform"]
+        fr = ctx.frame(self.p["frame"])
+        is_bb = fr.is_baseband
+        zone = 0 if is_bb else 1
+        g_ref = self._gamma_at(fr.f0 + self.p["offset_hz"], is_bb)       # Γs at carrier + offset
+        if wf != "off" and abs(g_ref) >= 1.0:
+            raise ValueError(f"source '{self.name}': |Γs| = 1 ({self.imp.mode}) has no defined available power; "
+                             f"use waveform 'off' or a lossy source impedance")
+        scale = np.sqrt(1.0 - abs(g_ref) ** 2)                         # available power -> emitted wave
+        if scale != 1.0:
+            A = A * scale
         th = np.deg2rad(self.p["phase_deg"])
         df = self.p["offset_hz"]
         if wf == "cw":
@@ -110,20 +146,49 @@ class SignalSource(Block):
         if self.p["ramp_up"] > 0:
             r = np.clip(t / self.p["ramp_up"], 0, 1)
             s = s * (0.5 - 0.5 * np.cos(np.pi * r))
-        zone = 0 if ctx.frame(self.p["frame"]).is_baseband else 1
         self.wave = np.zeros((N, ctx.Z), complex)
         self.wave[:, zone] = s
-        g = self.p["gamma_mag"]
         if ctx.noise:
+            if self.imp.mode == "gamma":
+                g = self.p["gamma_mag"]                               # legacy expression (bit-identical)
+            else:
+                g = abs(self._gamma_at(zone * fr.f0, is_bb))             # zone centre, as LinearBlock
             self.wave[:, zone] += np.sqrt(1 - g ** 2) * ctx.cgauss(N, ctx.noise_var(ctx.temperature if self.p["temperature"] is None else self.p["temperature"]))
+        # internal impedance: constant modes -> diagonal Γ (zone 0 real DC value); RLC -> the
+        # termination's pole-residue model (noiseless copy, the source noise is added above)
+        self._inner = None
+        self.feedthrough_constant = True
+        if self.imp.is_rational:
+            from .linear import Termination
+            self._inner = Termination(self.name, frame=self.p["frame"],
+                                      **{k: self.p[k] for k in IMPEDANCE_KEYS})
+            self._inner.connected = self.connected
+            self._inner.setup(replace(ctx, noise=False))
+            self.feedthrough_constant = self._inner.feedthrough_constant
+        else:
+            d = np.full(ctx.Z, complex(self.imp.gamma(0.0)))
+            d[0] = self.imp.gamma_dc() if (self.imp.mode != "gamma" or self.p["gamma_phase_deg"]) else d[0]
+            self._D = np.diag(d)
 
     def feedthrough(self, n):
-        return np.eye(self.ctx.Z) * self.p["gamma_mag"]
+        if self._inner is not None:
+            return self._inner.feedthrough(n)
+        return self._D
+
+    def update(self, n, a, b):
+        if self._inner is not None:
+            self._inner.update(n, a, b)
 
     def s_matrix(self, f, ctx):
-        """AC: excitation/reference port with source reflection Γs (power, waveform, modulation and
-        phase noise ignored).  Noise: Bosma k T (1 - |Γs|^2) at the source temperature (Block default)."""
-        return np.full((np.size(f), 1, 1), self.p["gamma_mag"], complex)
+        """AC: the source is its internal impedance only (power, waveform, modulation and phase
+        noise ignored).  Noise: Bosma k T (1 - |Γs|^2) at the source temperature (Block default)."""
+        f = np.atleast_1d(np.asarray(f, float))
+        z0 = getattr(ctx, "z0", Z0_DEFAULT)
+        if ctx.frame(self.p["frame"]).is_baseband:
+            return np.full((f.size, 1, 1), self.imp.gamma_dc(z0), complex)
+        return self.imp.gamma(f, z0).reshape(-1, 1, 1)
 
     def history(self, n):
+        if self._inner is not None:
+            return self.wave[n] + self._inner.history(n)
         return self.wave[n]
