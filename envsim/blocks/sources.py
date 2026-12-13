@@ -120,5 +120,10 @@ class SignalSource(Block):
     def feedthrough(self, n):
         return np.eye(self.ctx.Z) * self.p["gamma_mag"]
 
+    def s_matrix(self, f, ctx):
+        """AC: excitation/reference port with source reflection Γs (power, waveform, modulation and
+        phase noise ignored).  Noise: Bosma k T (1 - |Γs|^2) at the source temperature (Block default)."""
+        return np.full((np.size(f), 1, 1), self.p["gamma_mag"], complex)
+
     def history(self, n):
         return self.wave[n]

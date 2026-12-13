@@ -8,7 +8,7 @@ balance for nonlinear blocks, multiple carrier frames and a chirp-following fram
 ```
 pip install numpy scipy scikit-rf matplotlib plotly pytest   # plotly only for offline UI plots
 python examples/run_examples.py        # runs all example netlists -> examples/out/*.png
-python -m pytest tests                 # 29 validation tests (~10 s)
+python -m pytest tests                 # validation tests incl. AC mode (~12 s)
 python -m envsim.ui                    # web UI on http://127.0.0.1:8765
 ```
 
@@ -26,6 +26,7 @@ python -m envsim.ui                    # web UI on http://127.0.0.1:8765
 | `envsim/blocks/sources.py` | `source`: CW, two-tone, sweep, 16-QAM; phase noise from an ℒ(f) table |
 | `envsim/simulator.py` | per-step solve: LU of (I−ΓD), Schur complement on nonlinear ports, chord/Newton with real 2×2 Jacobians |
 | `envsim/results.py`, `analysis.py` | spectra (tone-calibrated), PSD, range FFT, ACLR, AM-AM/AM-PM, JSON export |
+| `envsim/ac.py` | AC small-signal mode: batched solve of (I−ΓS)a = s + Γn over a frequency sweep, network S-parameters, transfer functions, noise PSD, IEEE NF, `skrf.Network` export (design: `docs/ac_mode.md`) |
 | `envsim/registry.py` | block catalog with JSON schemas (`catalog()`), `@register` for custom blocks |
 | `envsim/ui/` | stdlib HTTP server + single-page UI (netlist editor, RF schematic, runs, Plotly plots); `static/symbols.js` holds the RF block symbols, signal-flow layout and wire router |
 
@@ -40,6 +41,22 @@ python -m envsim.ui                    # web UI on http://127.0.0.1:8765
  "meta": {"analysis": "range_fft", "output": "iff.out", "probes": ["iff.out"]}}
 ```
 Frame `bb` (baseband) always exists. Unconnected ports are terminated in Z0.
+
+## AC (small-signal) mode
+Same netlist, `"sim": {"mode": "ac", "f_start": 76e9, "f_stop": 78e9, "n_points": 201, "noise": true, "ports": ["src", "load"]}`
+(or `"freqs": [...]`, `"sweep": "log"`). Without `mode` the envelope simulation runs as before.
+```python
+res = es.run_ac(net)            # or es.run_netlist(net)
+res.s, res.to_network(), res.noise_psd, res.nf_db, res.transfer("lna.out", "src", "b")
+```
+Blocks provide `s_matrix(f, ctx)` and `noise_correlation(f, ctx)` (default: Bosma kT(I−SSᴴ) for passive blocks).
+AC uses RMS power waves and single-sided noise PSD in W/Hz (matched load: kT); the envelope mode uses peak phasors
+and E|n|² = 2kT/h, i.e. envelope power E|b|²/2 = PSD/h. Ports are one-port `source`/`termination` blocks (or unconnected
+`blk.port`); network S-parameters are referred to Z0 at those ports, NF follows IEEE (input termination at T0, actual Γs).
+Mixers (frequency-conversion AC) are not supported yet and raise `ACNotSupportedError`. Details: `docs/ac_mode.md`.
+
+Note: the `circulator` isolation path now carries 180° (both modes) so the block is passive with the specified
+loss/isolation; the former matrix was active for the defaults (σ_max = 1.022 → indefinite Bosma noise).
 
 ## Conventions (verified)
 - Peak phasors in √W: available power |a|²/2; zone 0 real for RF nodes.

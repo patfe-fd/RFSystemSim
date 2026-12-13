@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .base import Block, Param
+from .base import Block, Param, ACNotSupportedError
 
 
 class Mixer(Block):
@@ -30,6 +30,7 @@ class Mixer(Block):
               Param("lo_rf_leak_db", "float", -200.0, "dB", "LO leakage out of the RF port"),
               Param("gamma_rf", "float", 0.0), Param("gamma_lo", "float", 0.0), Param("gamma_if", "float", 0.0)]
     has_nonlinear = True
+    AC_SUPPORTED = False           # v1: frequency-conversion AC not implemented (s_matrix raises)
 
     @classmethod
     def all_params(cls):
@@ -73,6 +74,11 @@ class Mixer(Block):
 
     def feedthrough(self, n):
         return self.D
+
+    def s_matrix(self, f, ctx):
+        raise ACNotSupportedError(
+            f"mixer '{self.name}': frequency-conversion AC is not yet supported in AC mode (v1); "
+            f"analyse the RF and IF sections as separate netlists or use the envelope mode")
 
     def nonlinear(self, n, a):
         Z = self.ctx.Z

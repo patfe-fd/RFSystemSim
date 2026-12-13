@@ -1,0 +1,92 @@
+{
+  "name": "AC: LNA -> filter -> attenuator noise figure",
+  "sim": {
+    "mode": "ac",
+    "f_start": 74000000000.0,
+    "f_stop": 80000000000.0,
+    "n_points": 401,
+    "sweep": "lin",
+    "noise": true,
+    "ports": [
+      "src",
+      "load"
+    ],
+    "nf_ports": [
+      "src",
+      "load"
+    ]
+  },
+  "frames": [
+    {
+      "name": "main",
+      "kind": "fixed",
+      "f0": 77000000000.0
+    }
+  ],
+  "blocks": [
+    {
+      "id": "src",
+      "type": "source",
+      "params": {
+        "gamma_mag": 0.0
+      }
+    },
+    {
+      "id": "lna",
+      "type": "amplifier",
+      "params": {
+        "gain_db": 15,
+        "nf_db": 4,
+        "model": "rapp",
+        "p1db_out_dbm": 5,
+        "s11_db": -14,
+        "s22_db": -12,
+        "s12_db": -40
+      }
+    },
+    {
+      "id": "bpf",
+      "type": "bandpass",
+      "params": {
+        "f_center": 77000000000.0,
+        "bandwidth": 2000000000.0,
+        "order": 3
+      }
+    },
+    {
+      "id": "att",
+      "type": "attenuator",
+      "params": {
+        "loss_db": 6
+      }
+    },
+    {
+      "id": "load",
+      "type": "termination",
+      "params": {
+        "gamma_mag": 0.0
+      }
+    }
+  ],
+  "connections": [
+    [
+      "src.out",
+      "lna.in"
+    ],
+    [
+      "lna.out",
+      "bpf.in"
+    ],
+    [
+      "bpf.out",
+      "att.in"
+    ],
+    [
+      "att.out",
+      "load.p"
+    ]
+  ],
+  "meta": {
+    "description": "Receiver front-end noise figure: 15 dB LNA (NF 4 dB) followed by a 3rd-order bandpass and a 6 dB pad. In band the cascade NF follows Friis (\u2248 4.1 dB); outside the passband the filter loss after the LNA raises the NF."
+  }
+}

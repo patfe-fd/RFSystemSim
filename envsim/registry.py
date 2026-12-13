@@ -20,4 +20,5 @@ def register(cls):
 
 def catalog():
     """JSON-serialisable description of all block types and frame parameters."""
-    return {"blocks": [c.schema() for c in BLOCK_TYPES.values()], "frame": FRAME_SCHEMA}
+    from .ac import AC_SIM_SCHEMA
+    return {"blocks": [c.schema() for c in BLOCK_TYPES.values()], "frame": FRAME_SCHEMA, "ac_sim": AC_SIM_SCHEMA}
