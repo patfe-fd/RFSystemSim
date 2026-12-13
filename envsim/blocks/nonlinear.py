@@ -112,6 +112,38 @@ class Amplifier(Block):
     def feedthrough(self, n):
         return self.D
 
+    # ---- AC: small-signal S-matrix; S21 = g F'(0) of the calibrated envelope model
+    def small_signal_gain(self):
+        """Zone-1 small-signal gain g F'(0): g for linear/tanh/Rapp/cubic (unit-slope shapes),
+        g c_1 for 'poly'.  AM-PM vanishes at zero amplitude, compression is ignored."""
+        g = 10 ** (self.p["gain_db"] / 20)
+        if self.p["model"] == "poly":
+            c = self.p["poly_coeffs"]
+            c = __import__("json").loads(c) if isinstance(c, str) else c
+            return g * float(np.asarray(c, float).ravel()[0])
+        return g
+
+    def s_matrix(self, f, ctx):
+        f = np.atleast_1d(np.asarray(f, float))
+        S = np.zeros((f.size, 2, 2), complex)
+        if ctx.frame(self.p["frame"]).is_baseband:     # envelope model acts on zones >= 1 only
+            return S
+        P = self.p
+        S[:, 0, 0] = 10 ** (P["s11_db"] / 20) * np.exp(1j * np.deg2rad(P["s11_deg"]))
+        S[:, 0, 1] = 10 ** (P["s12_db"] / 20)
+        S[:, 1, 0] = self.small_signal_gain()
+        S[:, 1, 1] = 10 ** (P["s22_db"] / 20) * np.exp(1j * np.deg2rad(P["s22_deg"]))
+        return S
+
+    def noise_correlation(self, f, ctx):
+        """Same model as the envelope mode: input-referred noise wave c (PSD k T0 (F-1)) added to the
+        incident wave at the core, so only b2 carries noise: C22 = k T0 (F-1) |S21|^2."""
+        C = np.zeros((np.size(f), 2, 2), complex)
+        if self.p["nf_db"] > 0:
+            S21 = self.s_matrix(f, ctx)[:, 1, 0]
+            C[:, 1, 1] = K_BOLTZMANN * T0 * (10 ** (self.p["nf_db"] / 10) - 1) * np.abs(S21) ** 2
+        return C
+
     def nonlinear(self, n, a):
         Z = self.ctx.Z
         U = a[:, :Z].copy()

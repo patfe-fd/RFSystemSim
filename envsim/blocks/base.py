@@ -22,6 +22,19 @@ K_BOLTZMANN = 1.380649e-23
 T0 = 290.0
 
 
+class ACNotSupportedError(NotImplementedError):
+    """Raised when a block (or a netlist feature) has no AC small-signal model."""
+
+
+def bosma_correlation(S, T):
+    """Bosma noise-wave correlation of a passive multiport in AC convention:
+    C = k T (I - S S^H)  [W/Hz, single-sided, RMS power waves].  S: (..., P, P)."""
+    S = np.asarray(S, complex)
+    P = S.shape[-1]
+    C = K_BOLTZMANN * float(T) * (np.eye(P) - S @ np.swapaxes(S.conj(), -1, -2))
+    return 0.5 * (C + np.swapaxes(C.conj(), -1, -2))
+
+
 # ---------------------------------------------------------------- param schema
 @dataclass
 class Param:
@@ -206,3 +219,31 @@ class Block:
 
     def update(self, n: int, a: np.ndarray, b: np.ndarray):
         pass
+
+    # ---- AC (small-signal) interface -- see envsim/ac.py and docs/ac_mode.md
+    # Convention: RMS power waves, noise correlation single-sided in W/Hz.
+    def ac_setup(self, ctx):
+        """Called once per AC run before port indexing (load files, resolve frames ...)."""
+        self.actx = ctx
+
+    def s_matrix(self, f, ctx) -> np.ndarray:
+        """S(f), shape (F, P, P), at physical frequencies f [Hz], same port order as the
+        time-domain model, normalised to the common Z0.  Blocks without an AC model raise."""
+        raise ACNotSupportedError(
+            f"block type '{self.TYPE}' (id '{self.name}') does not support AC analysis (no s_matrix); "
+            f"AC mode is not supported for netlists containing it")
+
+    def ac_temperature(self, ctx) -> float:
+        """Block noise temperature: own 'temperature' parameter if set (0 K honoured), else global."""
+        T = self.p.get("temperature")
+        return float(ctx.temperature) if T is None else float(T)
+
+    def noise_correlation(self, f, ctx) -> np.ndarray:
+        """Noise-wave correlation C(f) = E[n n^H] (F, P, P) in W/Hz.  Default: Bosma for passive
+        blocks, k T (I - S S^H).  Active blocks must override (no silent fallback)."""
+        S = self.s_matrix(f, ctx)
+        if S.size and np.linalg.svd(S, compute_uv=False).max() > 1 + 1e-9:
+            raise ACNotSupportedError(
+                f"block type '{self.TYPE}' (id '{self.name}') is active (|S| > 1) and defines no "
+                f"noise_correlation(); Bosma noise is only valid for passive blocks")
+        return bosma_correlation(S, self.ac_temperature(ctx))

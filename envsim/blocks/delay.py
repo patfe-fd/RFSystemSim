@@ -92,6 +92,20 @@ class _DelayPaths(Block):
             var = ctx.noise_var(ctx.temperature) * np.clip(1 - gsum - np.abs(self.reflections()) ** 2, 0, None)
             self.noise = ctx.cgauss((N, self.n_ports)) * np.sqrt(var)
 
+    # ---- AC: S(f) = diag(Γ) + sum over paths gain * exp(-j 2 pi f tau0)  (Doppler / dtau ignored)
+    def ac_setup(self, ctx):
+        super().ac_setup(ctx)
+        self.fr = ctx.frame(self.p["frame"])
+
+    def s_matrix(self, f, ctx):
+        f = np.atleast_1d(np.asarray(f, float))
+        S = np.zeros((f.size, self.n_ports, self.n_ports), complex)
+        idx = np.arange(self.n_ports)
+        S[:, idx, idx] = self.reflections()
+        for path in self.paths():
+            S[:, path["dst"], path["src"]] += path["gain"] * np.exp(-2j * np.pi * f * path["tau0"])
+        return S          # noise: Bosma at the global temperature (passive medium), Block default
+
     def feedthrough(self, n):
         if self.feedthrough_constant and self._D0 is not None:
             return self._D0
