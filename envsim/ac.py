@@ -24,10 +24,27 @@ import numpy as np
 from .blocks.base import ACNotSupportedError, K_BOLTZMANN, T0, bosma_correlation
 from .circuit import Circuit
 
-__all__ = ["ACConfig", "ACContext", "ACAnalysis", "ACResult", "ACNotSupportedError", "run_ac", "analyze_ac"]
+__all__ = ["AC_SIM_SCHEMA", "ACConfig", "ACContext", "ACAnalysis", "ACResult", "ACNotSupportedError", "run_ac", "analyze_ac"]
 
 
 # ---------------------------------------------------------------- config / context
+AC_SIM_SCHEMA = [
+    {"name": "mode", "type": "choice", "choices": ["transient", "ac"], "default": "transient",
+     "help": "analysis; missing = transient (envelope)"},
+    {"name": "f_start", "type": "float", "unit": "Hz", "help": "sweep start"},
+    {"name": "f_stop", "type": "float", "unit": "Hz", "help": "sweep stop"},
+    {"name": "n_points", "type": "int", "default": 201},
+    {"name": "sweep", "type": "choice", "choices": ["lin", "log"], "default": "lin"},
+    {"name": "freqs", "type": "list", "unit": "Hz", "help": "explicit frequencies (replaces f_start/f_stop/n_points)"},
+    {"name": "noise", "type": "bool", "default": False, "help": "AC noise analysis (PSD, NF)"},
+    {"name": "ports", "type": "list",
+     "help": "external ports: ids of one-port source/termination blocks or unconnected 'blk.port'"},
+    {"name": "nf_ports", "type": "list", "help": "[input, output] for nf_db (default: first, last port)"},
+    {"name": "temperature", "type": "float", "default": T0, "unit": "K"},
+    {"name": "z0", "type": "float", "default": 50.0, "unit": "Ω", "help": "reference impedance of the S-parameters"},
+]
+
+
 @dataclass
 class ACConfig:
     f_start: float | None = None
