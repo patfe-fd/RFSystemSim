@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>envsim — envelope-domain front-end simulator</title>
 <script src="/plotly.min.js"></script>
+<script src="/symbols.js"></script>
 <style>
 :root{--bg:#0f1216;--panel:#161b22;--panel2:#1c232c;--line:#2a333f;--text:#d7dee7;--mute:#8b97a6;
 --acc:#4fb3ff;--ok:#5fd38d;--warn:#f0b85a;--err:#ff6b6b;--src:#4fb3ff;--lin:#9aa7ff;--nl:#ff9f5a;--bb:#5fd38d;--ch:#d78cff}
@@ -51,6 +52,14 @@ h2:first-child{margin-top:0}
 .msg.ok{background:#13261b;color:var(--ok)}
 #schem{background:var(--panel);border:1px solid var(--line);border-radius:8px;width:100%;overflow:auto}
 #schem svg text{fill:var(--text);font-size:11px}
+#schem .halo{fill:none;stroke:var(--panel);stroke-width:6}
+#schem .wire{fill:none;stroke:var(--mute);stroke-width:1.3;stroke-linejoin:round}
+#schem .blk{cursor:pointer}
+#schem .blk:hover .hit{fill:rgba(79,179,255,.07)}
+.schembar{display:flex;gap:14px;align-items:center;margin:0 0 6px;color:var(--mute);font-size:12px;flex-wrap:wrap}
+.schembar label{display:flex;gap:5px;align-items:center;cursor:pointer}
+.schembar .leg{display:flex;gap:10px;margin-left:auto;flex-wrap:wrap}
+.schembar .leg span{display:flex;gap:4px;align-items:center}
 .metrics{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
 .metric{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
 .metric b{display:block;font-size:15px}
@@ -100,6 +109,12 @@ details summary{cursor:pointer;color:var(--mute)}
   <div id="title" style="font-size:15px;font-weight:600"></div>
   <div class="desc" id="desc"></div>
   <div id="msgs"></div>
+  <div class="schembar">
+    <label><input type="checkbox" id="optFold" checked> fold long chains</label>
+    <label><input type="checkbox" id="optPorts" checked> port names</label>
+    <label><input type="checkbox" id="optParams" checked> parameters</label>
+    <div class="leg" id="legend"></div>
+  </div>
   <div id="schem"></div>
   <div class="metrics" id="metrics"></div>
   <div id="plots"></div>
@@ -163,7 +178,7 @@ function render(){
     head.innerHTML=`<span class="dot" style="background:${CAT_COLORS[t?.category]||'gray'}"></span><span class="id">${b.id}</span><span class="ty">${b.type}</span>`;
     const x=document.createElement("button"); x.className="x"; x.textContent="✕"; x.title="delete block";
     x.onclick=e=>{e.stopPropagation(); NET.blocks.splice(i,1); NET.connections=NET.connections.filter(cn=>!cn.some(p=>p.startsWith(b.id+"."))); sync(true)};
-    head.appendChild(x); head.onclick=()=>{c.classList.toggle("open"); c.classList.contains("open")?openCards.add(b.id):openCards.delete(b.id)};
+    head.appendChild(x); head.onclick=()=>{c.classList.toggle("open"); if(c.classList.contains("open")){openCards.add(b.id); SEL=b.id;} else {openCards.delete(b.id); if(SEL===b.id) SEL=null;} drawSchematic();};
     c.appendChild(head);
     const body=document.createElement("div"); body.className="body";
     if(t){ const desc=document.createElement("div"); desc.className="help"; desc.textContent=t.description; body.appendChild(desc);
@@ -193,33 +208,19 @@ function render(){
 let syncTimer=null;
 function sync(full){ if(full){render();return;} $("#raw").value=JSON.stringify(NET,null,2); clearTimeout(syncTimer); syncTimer=setTimeout(()=>{drawSchematic();validate()},300);}
 
-// ------------------------------------------------------------ schematic (auto layout by signal-flow depth)
+// ------------------------------------------------------------ schematic (RF symbols, see symbols.js)
+let SEL=null;
 function drawSchematic(){
-  const B=NET.blocks, idx={}; B.forEach((b,i)=>idx[b.id]=i);
-  const adj=B.map(()=>[]); NET.connections.forEach(([p,q])=>{const a=idx[p.split(".")[0]], c=idx[q.split(".")[0]]; if(a!==undefined&&c!==undefined){adj[a].push(c);adj[c].push(a);}});
-  const depth=B.map(()=>-1); const q=[];
-  B.forEach((b,i)=>{ if(TYPES[b.type]?.category==="source"){depth[i]=0;q.push(i);} });
-  if(!q.length&&B.length){depth[0]=0;q.push(0);}
-  while(q.length){const i=q.shift(); adj[i].forEach(j=>{if(depth[j]<0){depth[j]=depth[i]+1;q.push(j)}})}
-  let maxd=Math.max(0,...depth); B.forEach((b,i)=>{if(depth[i]<0)depth[i]=++maxd;});
-  const cols={}; B.forEach((b,i)=>{(cols[depth[i]]=cols[depth[i]]||[]).push(i)});
-  const W=150,H=70,GX=40,GY=24, pos={};
-  let maxRows=0; Object.entries(cols).forEach(([d,list])=>{maxRows=Math.max(maxRows,list.length); list.forEach((i,r)=>{
-    const np=portsOf(B[i]).length; pos[i]={x:20+d*(W+GX), y:20+r*(H+GY), h:Math.max(44,18+np*16)};})});
-  const width=20+(Math.max(0,...depth)+1)*(W+GX), height=Math.max(120,40+maxRows*(H+GY));
-  const portXY={};
-  let s=`<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">`;
-  B.forEach((b,i)=>{const p=pos[i], t=TYPES[b.type], col=CAT_COLORS[t?.category]||"gray", ports=portsOf(b);
-    s+=`<g style="cursor:pointer" onclick="focusBlock('${b.id}')"><rect x="${p.x}" y="${p.y}" width="${W-30}" height="${p.h}" rx="7" fill="var(--panel2)" stroke="${col}" stroke-width="1.5"/>`;
-    s+=`<text x="${p.x+8}" y="${p.y+16}" style="font-weight:600">${b.id}</text><text x="${p.x+8}" y="${p.y+30}" style="fill:var(--mute)">${b.type}</text></g>`;
-    ports.forEach((pt,k)=>{const yy=p.y+14+k*16, xx=p.x+W-30; portXY[b.id+"."+pt]=[xx,yy];
-      s+=`<circle cx="${xx}" cy="${yy}" r="3.5" fill="${col}"/><text x="${xx+6}" y="${yy+4}" style="fill:var(--mute);font-size:10px">${pt}</text>`;});
-  });
-  NET.connections.forEach(([a,c])=>{const A=portXY[a], C=portXY[c]; if(!A||!C) return;
-    const mx=(A[0]+C[0])/2+30; s+=`<path d="M${A[0]},${A[1]} C${mx},${A[1]} ${mx},${C[1]} ${C[0]},${C[1]}" fill="none" stroke="var(--acc)" stroke-opacity=".7" stroke-width="1.4"/>`;});
-  s+="</svg>"; $("#schem").innerHTML=s;
+  const el=$("#schem");
+  el.innerHTML=RFSchem.render(NET,{types:TYPES,portsOf,colors:CAT_COLORS,width:el.clientWidth||900,
+    fold:$("#optFold").checked,showPorts:$("#optPorts").checked,showParams:$("#optParams").checked,selected:SEL});
+  el.querySelectorAll(".blk").forEach(g=>g.onclick=()=>focusBlock(g.dataset.id));
 }
-function focusBlock(id){ openCards.add(id); render(); const el=$("#card-"+id); if(el){el.classList.add("hl"); el.scrollIntoView({behavior:"smooth",block:"center"}); setTimeout(()=>el.classList.remove("hl"),1500);} }
+function focusBlock(id){ SEL=id; openCards.add(id); render(); const el=$("#card-"+id); if(el){el.classList.add("hl"); el.scrollIntoView({behavior:"smooth",block:"center"}); setTimeout(()=>el.classList.remove("hl"),1500);} }
+function drawLegend(){ const names={source:"source",passive:"passive / linear",nonlinear:"nonlinear",baseband:"baseband",channel:"channel"};
+  $("#legend").innerHTML=Object.entries(names).map(([k,v])=>`<span><i class="dot" style="background:${CAT_COLORS[k]}"></i>${v}</span>`).join(""); }
+["#optFold","#optPorts","#optParams"].forEach(s=>$(s).onchange=drawSchematic);
+let rsT=null; window.addEventListener("resize",()=>{clearTimeout(rsT); rsT=setTimeout(drawSchematic,150)});
 
 // ------------------------------------------------------------ api
 async function api(path,body){ const r=await fetch(path,body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{}); return r.json(); }
@@ -277,6 +278,7 @@ $("#exSel").onchange=e=>{const ex=EXAMPLES.find(x=>x.file===e.target.value); if(
 let EXAMPLES=[];
 (async()=>{ CAT=await api("/api/catalog"); CAT.blocks.forEach(b=>TYPES[b.type]=b);
   EXAMPLES=await api("/api/examples"); EXAMPLES.forEach(x=>{const o=document.createElement("option"); o.value=x.file; o.textContent=x.name; $("#exSel").appendChild(o)});
+  drawLegend();
   const first=EXAMPLES.find(x=>x.file==="fmcw_radar")||EXAMPLES[0]; NET= first?JSON.parse(JSON.stringify(first.netlist)):blank(); if(first) $("#exSel").value=first.file; render(); })();
 </script>
 </body>

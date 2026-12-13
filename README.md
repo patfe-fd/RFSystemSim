@@ -27,7 +27,7 @@ python -m envsim.ui                    # web UI on http://127.0.0.1:8765
 | `envsim/simulator.py` | per-step solve: LU of (I−ΓD), Schur complement on nonlinear ports, chord/Newton with real 2×2 Jacobians |
 | `envsim/results.py`, `analysis.py` | spectra (tone-calibrated), PSD, range FFT, ACLR, AM-AM/AM-PM, JSON export |
 | `envsim/registry.py` | block catalog with JSON schemas (`catalog()`), `@register` for custom blocks |
-| `envsim/ui/` | stdlib HTTP server + single-page UI (netlist editor, schematic, runs, Plotly plots) |
+| `envsim/ui/` | stdlib HTTP server + single-page UI (netlist editor, RF schematic, runs, Plotly plots); `static/symbols.js` holds the RF block symbols, signal-flow layout and wire router |
 
 ## Netlist format (shared by Python, examples and UI)
 
@@ -70,6 +70,20 @@ class Limiter(Block):
         Z = self.ctx.Z; out = 0 * a
         r = abs(a[:, 1]); out[:, Z + 1] = a[:, 1] / (1 + (r / self.p["a_max"])**2) ** 0.5
         return out
+```
+
+## Schematic symbols
+The UI draws every block as an RF block-diagram symbol (amplifier triangle, mixer ⊗ with LO from the top,
+filters with crossed stop bands following `kind`, coupler with coupled/isolated ports on the bottom edge,
+circulator, antennas for `radar_channel`, …), with named ports and the key parameters underneath.
+Blocks are layered along the signal flow (output-like → input-like ports); long chains fold into rows that
+alternate direction, so the RX path runs right to left. Unconnected ports are drawn dashed in amber (Z0).
+
+A custom block can bring its own symbol via `SYMBOL` (otherwise it gets an N-port box):
+```python
+SYMBOL = {"body": ["M-18,-12 h36 v24 h-36 Z"],                 # SVG paths, cell ~60x52 around (0, 0)
+          "ports": {"in": [[-30, 0], [-18, 0]], "out": [[30, 0], [18, 0]]},  # [outer point, lead end]
+          "text": {"s": "Σ", "x": 0, "y": 0}}                   # optional, never mirrored
 ```
 
 ## Known limitations / next steps

@@ -25,3 +25,14 @@ def test_example_roundtrip_and_run(path):
     for ref in r.ports:
         assert np.all(np.isfinite(r.wave(ref, "b")))
     json.dumps(r.to_dict(max_points=200))
+
+
+def test_catalog_symbol_hook():
+    cat = {b["type"]: b for b in es.catalog()["blocks"]}
+    assert all("symbol" in b for b in cat.values())          # built-ins: None -> UI built-in symbol
+    from envsim.blocks.linear import Attenuator
+
+    class Pad(Attenuator):
+        TYPE = "pad_test"
+        SYMBOL = {"body": ["M-18,-12 h36 v24 h-36 Z"], "ports": {"in": [[-30, 0], [-18, 0]], "out": [[30, 0], [18, 0]]}}
+    assert json.loads(json.dumps(Pad.schema()))["symbol"]["ports"]["out"] == [[30, 0], [18, 0]]
