@@ -23,6 +23,7 @@ import numpy as np
 
 from .. import Circuit, SimConfig, Simulator, catalog
 from ..analysis import analyze
+from ..ac import ACConfig, ACAnalysis, analyze_ac
 
 STATIC = Path(__file__).parent / "static"
 EXAMPLES = Path(__file__).resolve().parents[2] / "examples"
@@ -40,6 +41,7 @@ def _plotly_path():
         pass
     return next((c for c in cand if c.exists()), None)
 MAX_STEPS = 200_000
+MAX_AC_POINTS = 20_001
 
 
 def _clean(o):
@@ -61,6 +63,19 @@ def _run_job(jid, net):
     job = JOBS[jid]
     try:
         circ = Circuit.from_dict(net)
+        mode = str((net.get("sim") or {}).get("mode") or "transient").lower()
+        if mode == "ac":
+            acfg = ACConfig.from_dict(net.get("sim", {}))
+            n = len(acfg.freqs) if isinstance(acfg.freqs, (list, tuple)) else int(acfg.n_points)
+            if n > MAX_AC_POINTS:
+                raise ValueError(f"AC points {n} > UI limit {MAX_AC_POINTS}")
+            res = ACAnalysis(circ, acfg).run()
+            job["progress"] = 1.0
+            job["result"] = _clean(analyze_ac(res))
+            job["state"] = "done"
+            return
+        if mode != "transient":
+            raise ValueError(f"unknown sim.mode '{mode}'")
         cfg = SimConfig.from_dict(net.get("sim", {}))
         if cfg.K > 7:
             raise ValueError("K > 7 not allowed in the UI")

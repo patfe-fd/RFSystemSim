@@ -125,6 +125,9 @@ const $ = s => document.querySelector(s);
 const CAT_COLORS = {source:'var(--src)',linear:'var(--lin)',passive:'var(--lin)',nonlinear:'var(--nl)',baseband:'var(--bb)',channel:'var(--ch)',misc:'var(--mute)'};
 const SIM_FIELDS = [["h","float","s","time step"],["n_steps","int","","number of steps"],["K","int","","highest harmonic zone"],
   ["noise","bool","","thermal + device noise"],["seed","int","","RNG seed"]];
+const AC_FIELDS = [["f_start","float","Hz","sweep start"],["f_stop","float","Hz","sweep stop"],["n_points","int","","number of points"],
+  ["sweep","choice","",["lin","log"]],["noise","bool","","AC noise analysis (PSD, NF)"],["ports","list","","port blocks (source/termination ids) or unconnected blk.port"],
+  ["nf_ports","list","","NF input, output (default: first, last port)"],["temperature","float","K","global noise temperature"],["z0","float","Ω","reference impedance"]];
 const META_FIELDS = [["analysis","choice","",["","range_fft","aclr"]],["output","str","","output port (range FFT)"],
   ["probes","list","","ports to plot, comma separated"],["max_range","float","m",""],["channel_bw","float","Hz",""],["skip_frac","float","","discard start-up fraction"]];
 let CAT = null, TYPES = {}, NET = null, openCards = new Set();
@@ -158,9 +161,14 @@ function render(){
   $("#netName").value=NET.name||""; $("#title").textContent=NET.name||""; $("#desc").textContent=(NET.meta||{}).description||"";
   // sim
   const sf=$("#simForm"); sf.innerHTML="";
-  SIM_FIELDS.forEach(([k,t,u,h])=>gridRow(sf,k,input(t,NET.sim[k],v=>{NET.sim[k]=v;sync()}),u,null));
+  const isAC=NET.sim.mode==="ac";
+  gridRow(sf,"mode",input("choice",isAC?"ac":"transient",v=>{ if(v==="ac"){ NET.sim.mode="ac";
+      if(NET.sim.f_start==null){const f0=(NET.frames[0]||{}).f0||1e9; NET.sim.f_start=0.95*f0; NET.sim.f_stop=1.05*f0; NET.sim.n_points=201;} }
+    else delete NET.sim.mode; sync(true)},["transient","ac"]),"",null);
+  (isAC?AC_FIELDS:SIM_FIELDS).forEach(([k,t,u,h])=>gridRow(sf,k,input(t,NET.sim[k],v=>{NET.sim[k]=v;sync()},Array.isArray(h)?h:null),u,null));
   const info=document.createElement("div"); info.className="help";
-  const dur=(NET.sim.h||0)*(NET.sim.n_steps||0); info.textContent=`duration ${fmt(dur)} s · envelope bandwidth ±${fmt(0.5/(NET.sim.h||1))} Hz`;
+  if(isAC) info.textContent="AC small-signal sweep: linear S(f) of every block, noise waves (W/Hz); mixers are not supported (v1).";
+  else { const dur=(NET.sim.h||0)*(NET.sim.n_steps||0); info.textContent=`duration ${fmt(dur)} s · envelope bandwidth ±${fmt(0.5/(NET.sim.h||1))} Hz`; }
   sf.appendChild(info);
   // frames
   const fr=$("#frames"); fr.innerHTML="";
@@ -240,19 +248,34 @@ async function run(){
 
 const LAYOUT={paper_bgcolor:"rgba(0,0,0,0)",plot_bgcolor:"rgba(0,0,0,0)",font:{color:"#d7dee7",size:11},margin:{l:56,r:14,t:34,b:42},
   xaxis:{gridcolor:"#2a333f",zeroline:false},yaxis:{gridcolor:"#2a333f",zeroline:false},legend:{orientation:"h",y:-0.22}};
-function plot(div,p){ const traces=p.traces.map(t=>({x:t.x,y:t.y,name:t.name,type:"scattergl",mode:"lines",line:{width:1.2}}));
+function smith(div,p){
+  const L=JSON.parse(JSON.stringify(LAYOUT)); L.title={text:p.title,font:{size:13}};
+  L.xaxis={range:[-1.08,1.08],showgrid:false,zeroline:false,constrain:"domain",title:{text:"Re"}}; L.yaxis={range:[-1.08,1.08],showgrid:false,zeroline:false,scaleanchor:"x",constrain:"domain",title:{text:"Im"}};
+  const COLS=["#4fb3ff","#ff9f5a","#5fd38d","#d78cff","#f0b85a","#ff6b6b"];
+  const grid=[], th=[...Array(181).keys()].map(i=>2*Math.PI*i/180);
+  const circ=(cx,cy,r)=>{const x=[],y=[]; th.forEach(t=>{const px=cx+r*Math.cos(t),py=cy+r*Math.sin(t); if(px*px+py*py<=1.0001){x.push(px);y.push(py)} else {x.push(null);y.push(null)}}); return {x,y}};
+  [0,0.2,0.5,1,2,5].forEach(r=>grid.push(circ(r/(1+r),0,1/(1+r))));
+  [0.2,0.5,1,2,5].forEach(x=>{grid.push(circ(1,1/x,1/x)); grid.push(circ(1,-1/x,1/x));});
+  const traces=grid.map(g=>({x:g.x,y:g.y,mode:"lines",line:{color:"#2a333f",width:1},hoverinfo:"skip",showlegend:false}));
+  traces.push({x:[-1,1],y:[0,0],mode:"lines",line:{color:"#2a333f",width:1},hoverinfo:"skip",showlegend:false});
+  p.traces.forEach((t,i)=>traces.push({x:t.x,y:t.y,name:t.name,mode:"lines",line:{width:1.6,color:COLS[i%COLS.length]},text:(t.f_ghz||[]).map(v=>v.toFixed(3)+" GHz"),hovertemplate:"%{text}<br>Γ = %{x:.3f} %{y:+.3f}j<extra>%{fullData.name}</extra>"}));
+  Plotly.newPlot(div,traces,L,{responsive:true,displaylogo:false}); }
+function plot(div,p){ if(p.kind==="smith") return smith(div,p); const traces=p.traces.map(t=>({x:t.x,y:t.y,name:t.name,type:"scattergl",mode:"lines",line:{width:1.2}}));
   const L=JSON.parse(JSON.stringify(LAYOUT)); L.title={text:p.title,font:{size:13}}; L.xaxis.title={text:p.xlabel}; L.yaxis.title={text:p.ylabel};
   if(p.ylim) L.yaxis.range=p.ylim; Plotly.newPlot(div,traces,L,{responsive:true,displaylogo:false}); }
 
 function showResult(res){
   const s=res.summary; const m=$("#metrics");
-  const items=[["runtime",s.runtime_s+" s"],["steps",s.steps],["zones",s.zones],["ports",s.ports],["Newton its (mean/max)",`${s.newton_mean_its.toFixed(2)} / ${s.newton_max_its}`]];
+  const items = s.mode==="ac"
+    ? [["mode","AC small-signal"],["runtime",s.runtime_s+" s"],["points",s.points],["ports",(s.ports||[]).join(", ")]]
+    : [["runtime",s.runtime_s+" s"],["steps",s.steps],["zones",s.zones],["ports",s.ports],["Newton its (mean/max)",`${s.newton_mean_its.toFixed(2)} / ${s.newton_max_its}`]];
+  (s.warnings||[]).forEach(w=>$("#msgs").innerHTML+=`<div class="msg warn">${w}</div>`);
   const met=res.metrics||{};
   if(met.peaks) met.peaks.forEach((p,i)=>items.push([`peak ${i+1}`,`${p.range_m} m · ${p.dBm} dBm`]));
   Object.entries(met).forEach(([k,v])=>{ if(k!=="peaks"&&typeof v==="object") Object.entries(v).forEach(([kk,vv])=>items.push([`${k} ${kk}`,typeof vv==="number"?vv.toFixed(2):vv])) });
   m.innerHTML=items.map(([k,v])=>`<div class="metric"><b>${v}</b><span>${k}</span></div>`).join("");
   const pl=$("#plots"); pl.innerHTML="";
-  res.plots.forEach(p=>{ if(!p.traces.length) return; const d=document.createElement("div"); d.className="plot"; pl.appendChild(d);
+  res.plots.forEach(p=>{ if(!p.traces.length) return; const d=document.createElement("div"); d.className="plot"; if(p.kind==="smith") d.style.height="440px"; pl.appendChild(d);
     if(/Range|spectra/.test(p.title)){ const ymax=Math.max(...p.traces.flatMap(t=>t.y.filter(Number.isFinite))); p.ylim=[ymax-120,ymax+5]; }
     plot(d,p); });
   Object.entries(res.amplifiers||{}).forEach(([name,c])=>{ const d=document.createElement("div"); d.className="plot"; pl.appendChild(d);

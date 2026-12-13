@@ -18,6 +18,12 @@ def test_example_roundtrip_and_run(path):
     c2 = es.Circuit.from_dict(d2)
     assert [b.to_dict() for b in c.blocks.values()] == [b.to_dict() for b in c2.blocks.values()]
     assert c.connections == c2.connections
+    assert c2.sim == d.get("sim", {})
+    if d.get("sim", {}).get("mode") == "ac":
+        r = es.run_netlist(d2)
+        assert np.all(np.isfinite(r.s))
+        json.dumps(r.to_dict())
+        return
     sim = dict(d.get("sim", {}))
     sim["n_steps"] = min(sim.get("n_steps", 2000), 600)
     d2["sim"] = sim
