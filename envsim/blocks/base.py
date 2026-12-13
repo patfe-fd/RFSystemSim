@@ -114,6 +114,11 @@ class Block:
     DESCRIPTION = ""
     PORTS: list[str] = []
     PARAMS: list[Param] = []
+    # Optional schematic symbol for the UI (None -> built-in RF symbol or a generic box).
+    # {"body": [svg path, ...], "ports": {name: [[ox, oy], [ix, iy]]}, "text": {"s": "Γ", "x": 0, "y": 0}}
+    # Coordinates in a ~60 x 52 cell centred on (0, 0); outer port points at x = ±30 (left/right)
+    # or y = ±30 (top/bottom), inner points where the lead meets the body.
+    SYMBOL: dict | None = None
 
     has_nonlinear = False          # contributes f(a)
     feedthrough_constant = True    # D_eff independent of n
@@ -140,6 +145,7 @@ class Block:
             "description": cls.DESCRIPTION,
             "ports": cls.ports_static(),
             "params": [p.to_dict() for p in cls.all_params()],
+            "symbol": cls.SYMBOL,
         }
 
     @classmethod
