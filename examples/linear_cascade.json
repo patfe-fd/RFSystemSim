@@ -1,0 +1,76 @@
+{
+  "name": "Linear cascade with mismatch (validation test 1)",
+  "sim": {
+    "h": 1e-10,
+    "n_steps": 8000,
+    "K": 1
+  },
+  "frames": [
+    {
+      "name": "main",
+      "kind": "fixed",
+      "f0": 77000000000.0
+    }
+  ],
+  "blocks": [
+    {
+      "id": "src",
+      "type": "source",
+      "params": {
+        "waveform": "sweep",
+        "power_dbm": 0,
+        "offset_hz": -1500000000.0,
+        "sweep_stop_hz": 1500000000.0
+      }
+    },
+    {
+      "id": "bpf",
+      "type": "bandpass",
+      "params": {
+        "f_center": 77000000000.0,
+        "bandwidth": 1200000000.0,
+        "order": 5,
+        "ripple_db": 0.1
+      }
+    },
+    {
+      "id": "cable",
+      "type": "delay_line",
+      "params": {
+        "tau": 8e-10,
+        "loss_db": 1.5
+      }
+    },
+    {
+      "id": "load",
+      "type": "termination",
+      "params": {
+        "gamma_mag": 0.3,
+        "gamma_phase_deg": 60
+      }
+    }
+  ],
+  "connections": [
+    [
+      "src.out",
+      "bpf.in"
+    ],
+    [
+      "bpf.out",
+      "cable.in"
+    ],
+    [
+      "cable.out",
+      "load.p"
+    ]
+  ],
+  "meta": {
+    "description": "Linear FM sweep \u00b11.5 GHz through a Chebyshev bandpass, a lossy cable and a mismatched load. Reflections bounce between load and filter (standing-wave ripple vs frequency).",
+    "probes": [
+      "load.p",
+      "src.out",
+      "bpf.in"
+    ],
+    "plot": "envelope"
+  }
+}

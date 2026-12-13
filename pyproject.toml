@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "envsim"
+version = "0.1.0"
+description = "Envelope-domain block simulator for transceiver front-ends (S-parameters, nonlinear blocks, reflections, FMCW chirp frame)"
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.24", "scipy>=1.11"]
+
+[project.optional-dependencies]
+touchstone = ["scikit-rf>=0.30"]
+examples = ["matplotlib"]
+ui = ["plotly"]
+test = ["pytest", "scikit-rf>=0.30"]
+
+[project.scripts]
+envsim-ui = "envsim.ui.server:main"
+
+[tool.setuptools.packages.find]
+include = ["envsim*"]
+
+[tool.setuptools.package-data]
+"envsim.ui" = ["static/*.html"]

@@ -1,0 +1,78 @@
+# envsim — envelope-domain simulation of transceiver front-ends
+
+Python prototype of the concept *"Envelope-Domain Simulation of Transceiver Front-Ends"*:
+complex envelopes per harmonic zone, power-wave interconnection with reflections,
+exact first-order-hold recursion for rational linear blocks, per-step mini harmonic
+balance for nonlinear blocks, multiple carrier frames and a chirp-following frame for FMCW.
+
+```
+pip install numpy scipy scikit-rf matplotlib plotly pytest   # plotly only for offline UI plots
+python examples/run_examples.py        # runs all example netlists -> examples/out/*.png
+python -m pytest tests                 # 29 validation tests (~10 s)
+python -m envsim.ui                    # web UI on http://127.0.0.1:8765
+```
+
+## Layout
+
+| Module | Content |
+|---|---|
+| `envsim/frames.py` | `Frame`: fixed / chirp (sawtooth) / baseband carrier, exact φ(t), f_c(t) |
+| `envsim/blocks/base.py` | `Block` API (`feedthrough`, `history`, `nonlinear`, `jacobian`, `update`), `Param` schema, `SimContext` (noise helpers, 2kT/h convention) |
+| `envsim/blocks/linear.py` | `PoleResidue`, exact FOH coefficients, `LinearBlock` (per-zone, time-varying poles in chirp frame), constant-S blocks, LC-ladder `bandpass`, `touchstone`, baseband `if_filter` |
+| `envsim/fitting.py` | complex vector fitting with common poles, passivity check |
+| `envsim/blocks/delay.py` | explicit delays with cubic Lagrange + exact carrier rotation: `delay_line`, `radar_channel` (targets, Doppler, coupling) |
+| `envsim/blocks/nonlinear.py` | `amplifier`: mini-HB on real passband F (tanh, Rapp, cubic, poly), P1dB calibration, AM-PM as describing-function rotation, NF |
+| `envsim/blocks/mixer.py` | switching `mixer` between frames (high/low side, homodyne IQ, LO leakage, RF compression) |
+| `envsim/blocks/sources.py` | `source`: CW, two-tone, sweep, 16-QAM; phase noise from an ℒ(f) table |
+| `envsim/simulator.py` | per-step solve: LU of (I−ΓD), Schur complement on nonlinear ports, chord/Newton with real 2×2 Jacobians |
+| `envsim/results.py`, `analysis.py` | spectra (tone-calibrated), PSD, range FFT, ACLR, AM-AM/AM-PM, JSON export |
+| `envsim/registry.py` | block catalog with JSON schemas (`catalog()`), `@register` for custom blocks |
+| `envsim/ui/` | stdlib HTTP server + single-page UI (netlist editor, schematic, runs, Plotly plots) |
+
+## Netlist format (shared by Python, examples and UI)
+
+```json
+{"name": "...",
+ "sim": {"h": 5e-9, "n_steps": 4000, "K": 1, "noise": true, "seed": 7},
+ "frames": [{"name": "main", "kind": "chirp", "f0": 76.5e9, "slope": 1e14, "t_ramp": 20e-6}],
+ "blocks": [{"id": "lna", "type": "amplifier", "params": {"gain_db": 15, "nf_db": 6}}],
+ "connections": [["chan.rx", "lna.in"]],
+ "meta": {"analysis": "range_fft", "output": "iff.out", "probes": ["iff.out"]}}
+```
+Frame `bb` (baseband) always exists. Unconnected ports are terminated in Z0.
+
+## Conventions (verified)
+- Peak phasors in √W: available power |a|²/2; zone 0 real for RF nodes.
+- Thermal noise per sample: E|n|² = 2kT/h; passive blocks C = (2kT/h)(I − SSᴴ) (Bosma).
+- Phase noise: S_φ(f) = 2·10^(ℒ/10).
+- Homodyne IQ output = conj(a_RF)·a_LO/|a_LO| → target beat at **+S·τ** with phase 2πf0τ − πSτ².
+- Low-side mixing (f_RF < f_LO) conjugates the RF envelope.
+
+## Corrections to the concept found during verification
+1. AM-PM: a real memoryless F gives **zero** AM-PM → applied as a describing-function rotation on zone 1.
+2. Mini-HB grid: N_min = K(N_NL+1)+1 (concept's 2K·N_NL+1 is conservative; non-polynomial F aliases slightly → choose N by doubling).
+3. Noise variance has a factor 2: E|n|² = 2kT/h.
+4. Zone 0 needs a real (conjugate-pair) model; complex fits break realness (1.2e-2 error).
+5. FOH accuracy: error (2πΔf·h)²/12 at offset Δf → OSR ≥ 16–20 for wideband content (4–8 only near DC, e.g. chirp-frame beats).
+6. β/γ need a Taylor branch for |qh| < 1e-2 (cancellation).
+7. Delay extraction for fitting: use the physical delay or a bounded search, not minimum group delay; scipy AAA gives per-element and unstable spurious poles → complex VF with common poles.
+8. Beat sign: naive a_RF·a_LO* puts the beat at −Sτ → define the IQ convention explicitly.
+
+## Writing a custom block (UI picks it up automatically)
+```python
+from envsim import Block, Param, register
+@register
+class Limiter(Block):
+    TYPE, CATEGORY, PORTS = "limiter", "nonlinear", ["in", "out"]
+    PARAMS = [Param("a_max", "float", 0.1, "√W")]
+    has_nonlinear = True
+    def nonlinear(self, n, a):          # a: (batch, 2*Z)
+        Z = self.ctx.Z; out = 0 * a
+        r = abs(a[:, 1]); out[:, Z + 1] = a[:, 1] / (1 + (r / self.p["a_max"])**2) ** 0.5
+        return out
+```
+
+## Known limitations / next steps
+- Time loop is pure Python/NumPy (~0.5 ms/step for the FMCW example) → Numba/C++ kernel for long chirp sequences.
+- Linear models are fitted per zone over the envelope band; noise of passive blocks is taken frequency-flat over the envelope band.
+- Not yet: load-dependent (X-parameter-like) amplifier, memory polynomials, frequency multiplier block, mixer spur tables, residue-perturbation passivity enforcement (currently uniform scaling).

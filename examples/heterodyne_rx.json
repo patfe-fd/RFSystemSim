@@ -1,0 +1,20 @@
+{
+  "name": "Heterodyne receiver: 24 GHz RF, 23 GHz LO, 1 GHz IF (three carrier frames)",
+  "sim": {"h": 2e-9, "n_steps": 6000, "K": 1, "noise": true},
+  "frames": [{"name": "rf", "kind": "fixed", "f0": 24e9},
+             {"name": "lo", "kind": "fixed", "f0": 23e9},
+             {"name": "if", "kind": "fixed", "f0": 1e9}],
+  "blocks": [
+    {"id": "ant", "type": "source", "params": {"frame": "rf", "waveform": "qam16", "power_dbm": -60, "symbol_rate": 20e6, "rolloff": 0.35}},
+    {"id": "lna", "type": "amplifier", "params": {"frame": "rf", "gain_db": 18, "model": "rapp", "p1db_out_dbm": 5, "nf_db": 3}},
+    {"id": "bpf", "type": "bandpass", "params": {"frame": "rf", "f_center": 24e9, "bandwidth": 1e9, "order": 3}},
+    {"id": "lo", "type": "source", "params": {"frame": "lo", "power_dbm": 5, "phase_noise": [[1e4,-80],[1e6,-100],[1e7,-120]]}},
+    {"id": "mix", "type": "mixer", "params": {"rf_frame": "rf", "lo_frame": "lo", "if_frame": "if", "conv_gain_db": -7, "lo_rf_leak_db": -30}},
+    {"id": "ifbpf", "type": "bandpass", "params": {"frame": "if", "f_center": 1e9, "bandwidth": 100e6, "order": 2}},
+    {"id": "ifamp", "type": "amplifier", "params": {"frame": "if", "gain_db": 30, "model": "tanh", "p1db_out_dbm": 10, "nf_db": 6}}
+  ],
+  "connections": [["ant.out", "lna.in"], ["lna.out", "bpf.in"], ["bpf.out", "mix.rf"], ["lo.out", "mix.lo"],
+                  ["mix.if", "ifbpf.in"], ["ifbpf.out", "ifamp.in"]],
+  "meta": {"description": "Each node lives in its own carrier frame; the mixer maps RF×LO* into the IF frame. Noise (LNA NF, IF amp NF) and LO phase noise included.",
+           "probes": ["ifamp.out", "lna.in", "mix.if"], "plot": "spectrum"}
+}

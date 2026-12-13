@@ -1,0 +1,5 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+examples/out/*.png
+!examples/out/ui_screenshot.png

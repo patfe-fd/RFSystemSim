@@ -1,0 +1,161 @@
+{
+  "name": "FMCW 77 GHz radar, two point targets, chirp-following frame",
+  "sim": {
+    "h": 5e-09,
+    "n_steps": 4000,
+    "K": 1,
+    "noise": true,
+    "seed": 7
+  },
+  "frames": [
+    {
+      "name": "main",
+      "kind": "chirp",
+      "f0": 76500000000.0,
+      "slope": 100000000000000.0,
+      "t_ramp": 2e-05
+    }
+  ],
+  "blocks": [
+    {
+      "id": "lo",
+      "type": "source",
+      "params": {
+        "waveform": "cw",
+        "power_dbm": 10,
+        "phase_noise": [
+          [
+            10000.0,
+            -75
+          ],
+          [
+            100000.0,
+            -95
+          ],
+          [
+            1000000.0,
+            -105
+          ],
+          [
+            10000000.0,
+            -125
+          ],
+          [
+            100000000.0,
+            -140
+          ]
+        ]
+      }
+    },
+    {
+      "id": "split",
+      "type": "splitter",
+      "params": {}
+    },
+    {
+      "id": "pa",
+      "type": "amplifier",
+      "params": {
+        "gain_db": 6,
+        "model": "rapp",
+        "p1db_out_dbm": 12,
+        "nf_db": 0
+      }
+    },
+    {
+      "id": "chan",
+      "type": "radar_channel",
+      "params": {
+        "targets": [
+          {
+            "range_m": 30,
+            "velocity_mps": 0,
+            "rcs_dbsm": 10
+          },
+          {
+            "range_m": 55,
+            "velocity_mps": 0,
+            "rcs_dbsm": 15
+          }
+        ],
+        "gain_tx_dbi": 12,
+        "gain_rx_dbi": 12,
+        "coupling_db": -35,
+        "coupling_delay": 1e-10
+      }
+    },
+    {
+      "id": "lna",
+      "type": "amplifier",
+      "params": {
+        "gain_db": 15,
+        "model": "rapp",
+        "p1db_out_dbm": 0,
+        "nf_db": 6
+      }
+    },
+    {
+      "id": "mix",
+      "type": "mixer",
+      "params": {
+        "rf_frame": "main",
+        "lo_frame": "main",
+        "if_frame": "bb",
+        "conv_gain_db": -6,
+        "iq": true
+      }
+    },
+    {
+      "id": "iff",
+      "type": "if_filter",
+      "params": {
+        "frame": "bb",
+        "kind": "bandpass",
+        "f1": 1000000.0,
+        "order": 3,
+        "gain_db": 20,
+        "f2": 60000000.0
+      }
+    }
+  ],
+  "connections": [
+    [
+      "lo.out",
+      "split.sum"
+    ],
+    [
+      "split.a",
+      "pa.in"
+    ],
+    [
+      "pa.out",
+      "chan.tx"
+    ],
+    [
+      "chan.rx",
+      "lna.in"
+    ],
+    [
+      "lna.out",
+      "mix.rf"
+    ],
+    [
+      "split.b",
+      "mix.lo"
+    ],
+    [
+      "mix.if",
+      "iff.in"
+    ]
+  ],
+  "meta": {
+    "description": "Homodyne FMCW in the chirp-following frame: envelope bandwidth = beat bandwidth (tens of MHz) instead of the 2 GHz sweep. Shared LO phase noise gives range correlation; TX\u2192RX coupling gives the DC/near-range leakage.",
+    "output": "iff.out",
+    "probes": [
+      "iff.out"
+    ],
+    "analysis": "range_fft",
+    "max_range": 80,
+    "peak_threshold_db": 14
+  }
+}

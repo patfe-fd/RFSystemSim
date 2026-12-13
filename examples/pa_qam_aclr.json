@@ -1,0 +1,13 @@
+{
+  "name": "16-QAM through a PA near compression (spectral regrowth / ACLR)",
+  "sim": {"h": 5e-9, "n_steps": 16384, "K": 1, "seed": 3},
+  "frames": [{"name": "main", "kind": "fixed", "f0": 28e9}],
+  "blocks": [
+    {"id": "src", "type": "source", "params": {"waveform": "qam16", "power_dbm": -8, "symbol_rate": 10e6, "rolloff": 0.25}},
+    {"id": "pa", "type": "amplifier", "params": {"gain_db": 20, "model": "rapp", "p1db_out_dbm": 15, "rapp_p": 1.5, "am_pm_deg": 8}},
+    {"id": "load", "type": "termination", "params": {"gamma_mag": 0.0}}
+  ],
+  "connections": [["src.out", "pa.in"], ["pa.out", "load.p"]],
+  "meta": {"description": "Shaped 16-QAM at ~4 dB back-off from P1dB; compare input and output spectra (regrowth into the adjacent channel).",
+           "probes": ["load.p", "pa.in"], "plot": "spectrum", "analysis": "aclr", "channel_bw": 12.5e6}
+}
