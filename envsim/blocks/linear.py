@@ -273,7 +273,8 @@ class Circulator(ConstantSBlock):
     def S(self):
         t = 10 ** (-self.p["loss_db"] / 20)
         i = 10 ** (-self.p["isolation_db"] / 20)
-        return np.array([[0, i, t], [t, 0, i], [i, t, 0]], complex)
+        S = np.array([[0, i, t], [t, 0, i], [i, t, 0]], complex)
+        return S / max(1.0, np.linalg.svd(S, compute_uv=False).max())   # t + i > 1 would be active -> keep passive
 
 
 class Coupler(ConstantSBlock):
