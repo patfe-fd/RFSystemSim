@@ -120,6 +120,11 @@ def _solve(A, B):
     return np.linalg.solve(A, B)
 
 
+def _is_end_record(b):
+    """Chain-end record block: acts as a one-port at its 'in' port (index 0 of its slice)."""
+    return b.TYPE == "record" and getattr(b, "is_end", False)
+
+
 # ---------------------------------------------------------------- analysis
 class ACAnalysis:
     def __init__(self, circuit: Circuit, config: ACConfig):
@@ -136,7 +141,9 @@ class ACAnalysis:
         self.f = cfg.frequencies()
         self.ctx = ACContext(frames=self.c.frames, temperature=float(cfg.temperature), z0=float(cfg.z0), f=self.f)
         self.blocks = list(self.c.blocks.values())
+        used = {p for c in self.c.connections for p in c}
         for b in self.blocks:
+            b.connected = {port for port in b.ports if f"{b.name}.{port}" in used}
             b.ac_setup(self.ctx)
         self.ctx.warnings = self.warnings
         off = 0
@@ -172,9 +179,11 @@ class ACAnalysis:
     def _resolve_ports(self):
         names = self.cfg.ports
         if not names:
-            names = [b.name for b in self.blocks if b.TYPE in ("source", "termination") and b.n_ports == 1]
+            names = [b.name for b in self.blocks if (b.TYPE in ("source", "termination") and b.n_ports == 1)
+                     or _is_end_record(b)]
         if not names:
-            raise ValueError("AC analysis needs 'ports' (one-port source/termination block ids or unconnected 'blk.port')")
+            raise ValueError("AC analysis needs 'ports' (one-port source/termination block ids, chain-end record "
+                             "blocks or unconnected 'blk.port')")
         self.ports = []
         for nm in names:
             if "." in nm:
@@ -189,9 +198,12 @@ class ACAnalysis:
                 if nm not in self.c.blocks:
                     raise ValueError(f"AC port '{nm}': unknown block id")
                 b = self.c.blocks[nm]
-                if b.n_ports != 1:
+                if b.TYPE == "record" and not _is_end_record(b):
+                    raise ValueError(f"AC port '{nm}': record block is a thru here ('out' connected); only a "
+                                     f"chain-end record (open 'out') can be an AC port")
+                if b.n_ports != 1 and not _is_end_record(b):
                     raise ValueError(f"AC port '{nm}': block type '{b.TYPE}' is not a one-port "
-                                     f"(use a source/termination block or an unconnected 'blk.port')")
+                                     f"(use a source/termination block, a chain-end record or an unconnected 'blk.port')")
                 x = self.slices[nm].start
                 if self.partner[x] < 0:
                     raise ValueError(f"AC port block '{nm}' is not connected to the network")

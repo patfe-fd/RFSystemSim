@@ -138,3 +138,48 @@ def test_termination_ignored_warning_when_thru():
     assert any("ignored" in w for w in es.Circuit.from_dict(d).validate())
     r0, r1 = es.run_netlist(net(False)), es.run_netlist(d)      # still a transparent thru
     np.testing.assert_allclose(r1.wave("load.p", "b"), r0.wave("load.p", "b"), atol=1e-14)
+
+
+# ------------------------------------------------------------ AC mode
+def ac_net(end, rec_mid=False, term="z0"):
+    """src -> amp -> bpf -> [termination 'load' | chain-end record 'load'], optional mid-chain record."""
+    blocks = [{"id": "src", "type": "source", "params": {"waveform": "cw", "power_dbm": -30}},
+              {"id": "amp", "type": "amplifier", "params": {"gain_db": 15, "model": "linear", "nf_db": 3}},
+              {"id": "bpf", "type": "bandpass", "params": {"f_center": 10e9, "bandwidth": 1e9, "order": 3}}]
+    conns = [["src.out", "amp.in"], ["amp.out", "bpf.in"]]
+    if rec_mid:
+        blocks.insert(2, {"id": "mid", "type": "record", "params": {}})
+        conns = [["src.out", "amp.in"], ["amp.out", "mid.in"], ["mid.out", "bpf.in"]]
+    if end == "record":
+        blocks.append({"id": "load", "type": "record", "params": {"termination": term}})
+        conns.append(["bpf.out", "load.in"])
+    else:
+        g = {"z0": 0.0, "high_z": 1.0}[term]
+        blocks.append({"id": "load", "type": "termination", "params": {"gamma_mag": g, "temperature": 0}})
+        conns.append(["bpf.out", "load.p"])
+    return {"sim": {"mode": "ac", "f_start": 9e9, "f_stop": 11e9, "n_points": 41, "noise": True},
+            "frames": FR, "blocks": blocks, "connections": conns}
+
+
+def test_ac_mid_record_transparent():
+    r0, r1 = es.run_netlist(ac_net("term")), es.run_netlist(ac_net("term", rec_mid=True))
+    assert r1.ports == r0.ports == ["src", "load"]          # a thru record is never a port
+    np.testing.assert_allclose(r1.s, r0.s, atol=1e-13)
+    np.testing.assert_allclose(r1.nf_db, r0.nf_db, atol=1e-10)
+
+
+@pytest.mark.parametrize("term", ["z0", "high_z"])
+def test_ac_end_record_is_port(term):
+    """A chain-end record is an AC port (default port list) equivalent to a noiseless termination port."""
+    t, r = es.run_netlist(ac_net("term", term=term)), es.run_netlist(ac_net("record", term=term))
+    assert r.ports == ["src", "load"]
+    np.testing.assert_allclose(r.s, t.s, atol=1e-13)              # referred to Z0 either way
+    np.testing.assert_allclose(r.noise_psd, t.noise_psd, rtol=1e-10, atol=1e-30)
+    np.testing.assert_allclose(r.nf_db, t.nf_db, atol=1e-9)
+
+
+def test_ac_thru_record_rejected_as_port():
+    d = ac_net("term", rec_mid=True)
+    d["sim"]["ports"] = ["src", "mid"]
+    with pytest.raises(ValueError, match="thru"):
+        es.run_netlist(d)

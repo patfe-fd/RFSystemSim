@@ -89,7 +89,7 @@ res.s, res.to_network(), res.noise_psd, res.nf_db, res.transfer("lna.out", "src"
 ```
 Blocks provide `s_matrix(f, ctx)` and `noise_correlation(f, ctx)` (default: Bosma kT(I−SSᴴ) for passive blocks).
 AC uses RMS power waves and single-sided noise PSD in W/Hz (matched load: kT); the envelope mode uses peak phasors
-and E|n|² = 2kT/h, i.e. envelope power E|b|²/2 = PSD/h. Ports are one-port `source`/`termination` blocks (or unconnected
+and E|n|² = 2kT/h, i.e. envelope power E|b|²/2 = PSD/h. Ports are one-port `source`/`termination` blocks, chain-end `record` blocks (or unconnected
 `blk.port`); network S-parameters are referred to Z0 at those ports, NF follows IEEE (input termination at T0, actual Γs).
 Mixers (frequency-conversion AC) are not supported yet and raise `ACNotSupportedError`. Details: `docs/ac_mode.md`.
 

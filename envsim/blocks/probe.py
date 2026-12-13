@@ -19,6 +19,11 @@ input would be in hardware:
 The load is ideal and noiseless (an instrument reading, not a component); use a
 'termination' block when the load's own thermal noise matters.
 
+AC mode: same S-matrix (thru or end load), noiseless.  A chain-end record can be named as an
+AC port (and is picked up by the default port list): the network S-parameters are referred to
+Z0 there, the actual circuit (noise, NF) sees its termination Γ -- like a source/termination
+port block.
+
 Quantities (all at port 'in'):
     forward  a_in               wave towards the record point / load      [√W peak]
     reverse  b_in               wave back towards the source              [√W peak]
@@ -79,6 +84,20 @@ class Record(Block):
             D[k, Z + k] = 1.0              # b_in  = a_out
             D[Z + k, k] = 1.0              # b_out = a_in
         return D
+
+    # ---- AC (small-signal): same S as the envelope model, noiseless
+    def s_matrix(self, f, ctx):
+        F = np.size(f)
+        S = np.zeros((F, 2, 2), complex)
+        if self.is_end:
+            S[:, 0, 0] = self.gamma
+            S[:, 1, 0] = 1.0
+        else:
+            S[:, 0, 1] = S[:, 1, 0] = 1.0
+        return S
+
+    def noise_correlation(self, f, ctx):
+        return np.zeros((np.size(f), 2, 2), complex)
 
     @property
     def display_name(self):

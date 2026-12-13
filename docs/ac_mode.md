@@ -101,9 +101,15 @@ solved for all frequencies at once with batched `np.linalg.solve` on `(F, M, M)`
 
 * the **id of a one-port `source` or `termination` block** (recommended) — the external
   port is the terminal between that block and the network; or
+* the **id of a chain-end `record` block** (its `out` left open) — it acts as a one-port at its
+  `in` terminal: Z0 reference for the network S-parameters, its `termination` Γ in the actual
+  circuit (noise, NF, transfer), noiseless like an instrument input; or
 * an **unconnected block port** `"blk.port"`.
 
-If `ports` is omitted, all one-port `source` and `termination` blocks are used in netlist order.
+There is no dedicated port block: the blocks that terminate the chain *are* the ports.
+If `ports` is omitted, all one-port `source` and `termination` blocks and all chain-end
+`record` blocks are used in netlist order. A mid-chain `record` is a transparent thru in AC
+(S = [[0,1],[1,0]], noiseless) and cannot be a port.
 
 ### Outputs
 
