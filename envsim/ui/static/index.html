@@ -270,11 +270,14 @@ function renderDataset(){
   const s=res.summary; const m=$("#metrics");
   const info=$("#dsinfo");
   if(ds.kind==="record"){ const i=ds.info||{}, pt=i.ports||{};
-    info.innerHTML=`record <code>${esc(ds.id)}</code> · frame <code>${esc(i.frame)}</code> · <code>${esc(pt.in||"open")}</code> → in ▸ out → <code>${esc(pt.out||"Z0")}</code> · waves ${esc(i.waves)} · analysis ${esc(i.analysis)}`; }
+    const term=i.termination==null?`out → <code>${esc(pt.out)}</code> (thru)`
+      :`terminated: ${i.termination==="z0"?"Z0 (matched)":i.termination==="high_z"?"high-Z (Γ = +1)":`Γ = ${(+i.gamma[0]).toFixed(3)} ∠ ${(+i.gamma[1]).toFixed(1)}°`}`;
+    const what=i.quantity==="voltage"?`node voltage (Z0 = ${i.z0} Ω)`:`waves ${esc(i.waves)}`;
+    info.innerHTML=`record <code>${esc(ds.id)}</code> · frame <code>${esc(i.frame)}</code> · <code>${esc(pt.in||"open")}</code> → in · ${term} · ${what} · analysis ${esc(i.analysis)}`; }
   else info.innerHTML=ds.ports?`ports <code>${ds.ports.map(esc).join("</code>, <code>")}</code>`:"";
   const items=[["runtime",s.runtime_s+" s"],["steps",s.steps],["zones",s.zones],["ports",s.ports],["Newton its (mean/max)",`${s.newton_mean_its.toFixed(2)} / ${s.newton_max_its}`]];
   const met=ds.metrics||{};
-  if(met.peaks) met.peaks.forEach((p,i)=>items.push([`peak ${i+1}`,`${p.range_m} m · ${p.dBm} dBm`]));
+  if(met.peaks) met.peaks.forEach((p,i)=>{ const u="dBV" in p?"dBV":"dBm"; items.push([`peak ${i+1}`,`${p.range_m} m · ${p[u]} ${u}`]); });
   Object.entries(met).forEach(([k,v])=>{ if(k!=="peaks"&&typeof v==="object") Object.entries(v).forEach(([kk,vv])=>items.push([`${k} ${kk}`,typeof vv==="number"?vv.toFixed(2):vv])) });
   m.innerHTML=items.map(([k,v])=>`<div class="metric"><b>${v}</b><span>${esc(k)}</span></div>`).join("");
   const pl=$("#plots"); pl.innerHTML="";

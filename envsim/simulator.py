@@ -56,7 +56,9 @@ class Simulator:
         self.blocks = list(self.c.blocks.values())
         off = 0
         self.slices = {}
+        used = {p for c in self.c.connections for p in c}
         for b in self.blocks:
+            b.connected = {port for port in b.ports if f"{b.name}.{port}" in used}
             b.setup(ctx)
             self.slices[b.name] = slice(off, off + b.size())
             off += b.size()

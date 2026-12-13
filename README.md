@@ -32,26 +32,40 @@ python -m envsim.ui                    # web UI on http://127.0.0.1:8765
 
 ## Record blocks
 
-A `record` block is an ideal, noiseless, matched thru (`S = [[0,1],[1,0]]` in every zone).
-Insert it anywhere in the chain to mark a stage whose waves you want to inspect; it does not
-change the circuit (no loss, no reflection, no noise, no RNG draws, verified bit-exact in
-`tests/test_record.py`). Leave `out` open to record the end of a chain into Z0.
+A `record` block marks a stage whose data you want to inspect; each record becomes a
+selectable data set in the results panel.
+
+* **Mid-chain** (`out` connected): ideal, noiseless, matched thru (`S = [[0,1],[1,0]]`). This is
+  the simulator's non-loading tap, like a SPICE node voltage: no loss, no reflection, no noise,
+  no RNG draws (verified bit-exact in `tests/test_record.py`). In hardware you would use a
+  directional coupler; model that with `coupler` + a record at `cpl` if the instrument's own
+  effect matters.
+* **Chain end** (`out` left open): the record block is the instrument / ADC input and loads the
+  chain with `termination` = `z0` (spectrum analyser, power meter), `high_z` (Γ = +1, ADC or scope
+  input) or `gamma` (custom Γ). The load is ideal and noiseless; use a `termination` block if its
+  thermal noise matters. Reflections reach the upstream stage, e.g. a standing wave with an
+  amplifier's S22.
 
 ```json
-{"id": "rec_rx", "type": "record", "params": {"label": "RX (LNA out)", "waves": "both", "analysis": "inherit"}}
+{"id": "adc", "type": "record", "params": {"label": "IF ADC input", "quantity": "voltage", "termination": "high_z"}}
 ```
 
 | param | meaning |
 |---|---|
 | `label` | name in the results panel (empty = block id) |
-| `waves` | `forward` (in→out), `reverse` (out→in) or `both` |
+| `quantity` | `waves`: forward a_in / reverse b_in power in dBm; `voltage`: node voltage √Z0·(a_in+b_in) in dBV rms |
+| `waves` | `forward`, `reverse` or `both` (quantity = waves) |
+| `termination`, `gamma_mag`, `gamma_phase_deg` | load when `out` is open (ignored with a warning when connected) |
+| `z0` | reference impedance for the voltage (default 50 Ω) |
 | `analysis` | `inherit` (netlist `range_fft` for baseband records, `aclr` for RF records), `none`, `range_fft`, `aclr` |
 
-Python: `res.records`, `res.record("rec_rx", "forward", zone=1)`.
-`analyze()` returns `datasets` — the netlist probes (or the open chain ends if no probes are set)
-followed by one data set per record block; the UI results panel switches between them, and
+Python: `res.records`, `res.record("rec_rx", "forward", zone=1)`, `res.record_voltage("adc", zone=1)`.
+`analyze()` returns `datasets`: the netlist probes (or the open chain ends if no probes are set)
+followed by one data set per record block. The UI results panel switches between them, and
 clicking a record block in the schematic selects its data. `meta.default_dataset` picks the data
 set shown first. `examples/run_examples.py` writes one extra PNG per record block.
+Examples: `fmcw_radar` (TX, RX, beat), `pa_two_tone` (forward + reflected at the PA output),
+`heterodyne_rx` (high-Z IF ADC input, voltage).
 
 ## Netlist format (shared by Python, examples and UI)
 

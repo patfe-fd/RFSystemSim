@@ -112,7 +112,8 @@ function summary(b, T) {
     case "circulator": return `iso ${n1(p.isolation_db)} dB`;
     case "coupler": return `${n1(p.coupling_db)} dB`;
     case "radar_channel": { const n = (p.targets || []).length; return `${n} target${n === 1 ? "" : "s"}`; }
-    case "record": return (p.label ? p.label + " · " : "") + ({forward: "fwd", reverse: "rev", both: "fwd+rev"}[p.waves] || "fwd");
+    case "record": return (p.label ? p.label + " · " : "") + (p.quantity === "voltage" ? "V" : ({forward: "fwd", reverse: "rev", both: "fwd+rev"}[p.waves] || "fwd"))
+      + (p.termination === "high_z" ? " · Hi-Z" : p.termination === "gamma" ? ` · Γ ${n1(p.gamma_mag)}` : "");
     case "touchstone": return p.path ? String(p.path).split(/[\\/]/).pop() : `${p.n_ports_file || 2}-port`;
     default: return b.type;
   }
@@ -231,8 +232,9 @@ function render(net, o) {
     g += `</g>`;
     if (s.text) g += `<text x="${q.x + f * s.text.x}" y="${q.y + s.text.y}" text-anchor="middle" dominant-baseline="central" style="fill:${st};font-size:${s.text.small ? 9.5 : 14}px;font-weight:600">${esc(s.text.s)}</text>`;
     o.portsOf(b).forEach(pn => {
-      const pp = P[b.id + "." + pn], [x, y] = pp.xy, free = !used.has(b.id + "." + pn);
-      g += `<circle cx="${x}" cy="${y}" r="2.8" fill="var(--panel)" stroke="${free ? "var(--warn)" : st}" stroke-width="1.1"${free ? ' stroke-dasharray="1.5 1.2"' : ""}><title>${esc(b.id + "." + pn)}${free ? " (unconnected → Z0)" : ""}</title></circle>`;
+      const pp = P[b.id + "." + pn], [x, y] = pp.xy, sink = b.type === "record" && pn === "out",
+        free = !used.has(b.id + "." + pn) && !sink, open = sink && !used.has(b.id + "." + pn);
+      g += `<circle cx="${x}" cy="${y}" r="2.8" fill="var(--panel)" stroke="${free ? "var(--warn)" : st}" stroke-width="1.1"${free ? ' stroke-dasharray="1.5 1.2"' : ""}><title>${esc(b.id + "." + pn)}${free ? " (unconnected → Z0)" : open ? " (open: record terminates the chain)" : ""}</title></circle>`;
       if (o.showPorts) {
         const [dx, dy] = pp.d;
         const tx = dx > 0 ? x + 5 : dx < 0 ? x - 5 : x + 5, ty = dy > 0 ? y + 4 : dy < 0 ? y - 5 : y - 5;

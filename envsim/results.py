@@ -83,13 +83,19 @@ class Result:
         return [n for n, b in self.sim.c.blocks.items() if b.TYPE == "record"]
 
     def record(self, name, direction="forward", zone=1):
-        """Wave stored by record block ``name``: 'forward' (in -> out) or 'reverse' (out -> in)."""
+        """Wave stored by record block ``name`` at its 'in' port: 'forward' (a_in, towards the
+        record point) or 'reverse' (b_in, back towards the source)."""
         blk = self.sim.c.blocks.get(name)
         if blk is None or blk.TYPE != "record":
             raise KeyError(f"no record block '{name}' (records: {self.records})")
         if direction not in ("forward", "reverse"):
             raise ValueError("direction must be 'forward' or 'reverse'")
-        return self.wave(f"{name}.in" if direction == "forward" else f"{name}.out", "a", zone)
+        return self.wave(f"{name}.in", "a" if direction == "forward" else "b", zone)
+
+    def record_voltage(self, name, zone=1):
+        """Node voltage at record block ``name`` (peak phasor, volts): √Z0 · (a_in + b_in)."""
+        blk = self.sim.c.blocks[name]
+        return np.sqrt(blk.p["z0"]) * (self.record(name, "forward", zone) + self.record(name, "reverse", zone))
 
     def summary(self):
         return {"runtime_s": round(self.runtime, 3), "steps": int(len(self.t)), "h": self.h,
